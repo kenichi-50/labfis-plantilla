@@ -8,7 +8,7 @@ Implementado en la aplicación activa `C:\Criowl\lab_fis`, opción **Reservas** 
 1. Ejecutar `npm install` y `npm run dev` desde la raíz del proyecto.
 2. Abrir la URL de Vite, iniciar sesión y entrar a **Reservas**.
 3. Una cuenta autorizada como ESTUDIANTE o DOCENTE puede consultar disponibilidad, reservar un equipo, ver sus reservas, modificar el período y cancelar con confirmación.
-4. Una cuenta autorizada como PERSONAL o ADMINISTRADOR ve disponibilidad e historial general con filtros por equipo, solicitante, fechas y estado, y páginas de diez registros.
+4. El personal y los administradores tienen acceso al historial general. Pueden eliminar una reserva desde el historial o el listado propio, previa confirmación. Supabase valida el rol y registra la eliminación en la auditoría.
 
 Si aparece **Cuenta pendiente de autorización**, el responsable debe registrar o habilitar la cuenta en `reservas_usuarios` usando `supabase/03_reservas_configuracion.sql`. No se asignan privilegios desde el navegador ni desde los metadatos editables del registro. El catálogo se carga desde `reservas_equipos`; el módulo no inventa equipos ni crea registros de demostración en Supabase.
 
@@ -33,7 +33,7 @@ Supabase utiliza PostgreSQL; el requisito de concurrencia de HU-05 se implementa
 | HU-05 | Las RPC usan la restricción de exclusión del esquema existente para impedir solapamientos, incluso concurrentes; canceladas no bloquean. |
 | HU-06 | Historial exclusivo de personal autorizado, nombre y rol del solicitante, equipo, identificador, período, estado, filtros y paginación. |
 
-Fechas y horarios se presentan en America/Guayaquil; las llamadas envían zona -05:00 explícita. Los intervalos son [inicio, fin): una reserva que termina a las 10:00 permite otra desde las 10:00. Las reglas no especifican horario de atención, duración máxima ni prohibición de fechas pasadas y no se han agregado esas restricciones.
+Fechas y horarios se presentan en America/Guayaquil; las llamadas envían zona -05:00 explícita. Los intervalos son [inicio, fin): una reserva que termina a las 10:00 permite otra desde las 10:00. Para hoy se permite reservar desde el minuto actual de Ecuador continental. El formulario y Supabase verifican este límite al consultar, crear o modificar. No se agregan horarios de atención ni duraciones máximas.
 
 ## Archivos
 
@@ -60,3 +60,8 @@ Las comprobaciones remotas realizadas no crean ni modifican reservas. Falta una 
 5. Abrir Cancelar y pulsar Volver: no debe cambiar nada. Repetir y confirmar: debe quedar CANCELADA y liberar disponibilidad.
 6. Con PERSONAL/ADMINISTRADOR consultar historial, aplicar filtros y cambiar páginas cuando haya más de diez resultados. Con ESTUDIANTE/DOCENTE no debe aparecer el historial general.
 7. Si no aparecen equipos, cargar el inventario real desde SQL administrativo; si falta autorización, habilitar la cuenta con 03_reservas_configuracion.sql.
+## Calendario por equipo
+
+Desde **Disponibilidad → Calendario** se pueden seleccionar días y consultar tramos ocupados y libres por equipo, aunque todavía no se haya buscado un período. El calendario ofrece turnos predefinidos de dos horas para las franjas 07:00–13:00 y 13:00–20:00. El último turno es 18:00–20:00. **Elegir otro horario** permite seleccionar otro tramo libre. La confirmación abre el horario prellenado y permite ajustarlo con menús separados de horas y minutos. Los menús respetan el minuto actual y muestran horas de fin posteriores al inicio.
+
+La migración `supabase/migrations/20261207225320_sigelab_reservas.sql` está aplicada en la base configurada. Permite reservar desde el minuto actual, consulta los turnos ocupados sin mostrar datos del solicitante y habilita la eliminación auditada. Las cinco reservas de prueba del 8 de diciembre de 2026 siguen en Supabase.

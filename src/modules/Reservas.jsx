@@ -1,24 +1,48 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CalendarDays, Search, RefreshCw, Clock3, CheckCircle2, X, Pencil, Ban, Laptop } from 'lucide-react'
+import { CalendarDays, Search, RefreshCw, Clock3, CheckCircle2, X, Pencil, Ban, Laptop, Trash2 } from 'lucide-react'
 import { supabase, isConfigured } from '../lib/supabase'
-import { buildPeriod, periodFields, formatPeriod, reservationError, createReservasApi, EQUIPMENT_TYPES, ROLE_LABELS, canReserve, canViewHistory, isKnownRole } from '../lib/reservasApi'
+import { buildReservationPeriod, periodFields, formatPeriod, reservationError, createReservasApi, EQUIPMENT_TYPES, ROLE_LABELS, canReserve, canViewHistory, canDelete, isKnownRole } from '../lib/reservasApi'
 import { useRequest } from '../lib/useRequest'
+import DatePicker from '../components/DatePicker'
+import TimePicker from '../components/TimePicker'
+import { assertBookableStart, ecuadorDateTime, minuteAfter } from '../lib/reservationDates'
 import './reservas.css'
 
 const api = createReservasApi(supabase)
 const emptyPeriod = { date: '', start: '', end: '' }
 const emptyFilters = { equipment: '', requester: '', from: '', until: '', status: '' }
+const presetPeriods = [
+  ['07:00', '09:00'], ['09:00', '11:00'], ['11:00', '13:00'],
+  ['13:00', '15:00'], ['15:00', '17:00'], ['17:00', '19:00'], ['18:00', '20:00'],
+]
 
 function ErrorNotice({ error, onRetry }) {
   return <div className="message error" role="alert"><p>{reservationError(error)}</p>{onRetry && <button type="button" className="secondary small" onClick={onRetry}><RefreshCw size={14} /> Reintentar</button>}</div>
 }
 
+function useEcuadorClock() {
+  const [clock, setClock] = useState(ecuadorDateTime)
+  useEffect(() => {
+    let timer
+    function tick() {
+      setClock(ecuadorDateTime())
+      timer = setTimeout(tick, 60000 - Date.now() % 60000)
+    }
+    tick()
+    return () => clearTimeout(timer)
+  }, [])
+  return clock
+}
+
 function PeriodInputs({ value, onChange, disabled = false }) {
+  const clock = useEcuadorClock()
   return <div className="reservas-period-fields">
-    <label>Fecha<input type="date" required value={value.date} disabled={disabled} onChange={e => onChange({ ...value, date: e.target.value })} /></label>
-    <label>Hora inicial<input type="time" required step="60" value={value.start} disabled={disabled} onChange={e => onChange({ ...value, start: e.target.value })} /></label>
-    <label>Hora final<input type="time" required step="60" value={value.end} disabled={disabled} onChange={e => onChange({ ...value, end: e.target.value })} /></label>
+    <DatePicker minimum={clock.date} value={value.date} disabled={disabled} onChange={date => onChange({ ...value, date })} />
+    <TimePicker label="Hora inicial" minuteLabel="Minutos de inicio" value={value.start} disabled={disabled}
+      min={value.date === clock.date ? clock.time : undefined} onChange={start => onChange({ ...value, start })} />
+    <TimePicker label="Hora final" minuteLabel="Minutos de fin" value={value.end} disabled={disabled}
+      min={value.start ? minuteAfter(value.start) : undefined} onChange={end => onChange({ ...value, end })} />
   </div>
 }
 
@@ -55,26 +79,33 @@ function Dialog({ title, onClose, busy, children }) {
 
 function ReservationDialog({ selection, onClose, onSaved, onConflict }) {
   const { mode, row, equipment, period } = selection
-  const originalStart = row && periodFields(row.inicio)
-  const [draft, setDraft] = useState(originalStart ? { date: originalStart.date, start: originalStart.time, end: periodFields(row.fin).time } : emptyPeriod)
+  const originalStart = periodFields(row?.inicio || period?.p_inicio)
+  const [draft, setDraft] = useState(originalStart.date ? { date: originalStart.date, start: originalStart.time, end: periodFields(row?.fin || period?.p_fin).time } : emptyPeriod)
   const [activity, setActivity] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const submitting = useRef(false)
-  const title = mode === 'create' ? 'Confirmar reserva' : mode === 'modify' ? 'Modificar reserva' : 'Cancelar reserva'
+  const title = { create: 'Confirmar reserva', modify: 'Modificar reserva', cancel: 'Cancelar reserva', delete: 'Eliminar reserva' }[mode]
+  const confirmLabel = { create: 'Confirmar reserva', modify: 'Guardar cambios', cancel: 'Sí, cancelar reserva', delete: 'Sí, eliminar reserva' }[mode]
   async function submit(event) {
     event.preventDefault()
     if (submitting.current) return
     setError(null)
     try {
       let nextPeriod
-      if (mode === 'modify') nextPeriod = buildPeriod(draft)
+      if (mode === 'modify' || selection.editable) nextPeriod = buildReservationPeriod(draft)
+      if (mode === 'create') {
+        const start = periodFields((nextPeriod || period).p_inicio)
+        assertBookableStart(start.date, start.time)
+      }
       if (mode === 'create' && !activity.trim()) throw new Error('Describe la actividad académica para la que necesitas el equipo.')
       submitting.current = true
       setBusy(true)
+      if (mode === 'delete') await api.remove(row.id)
       const saved = mode === 'create'
-        ? await api.create({ p_equipo_id: equipment.equipo_id, ...period, p_actividad: activity.trim() })
-        : mode === 'modify' ? await api.modify(row.id, nextPeriod) : await api.cancel(row.id)
+        ? await api.create({ p_equipo_id: equipment.equipo_id, ...(nextPeriod || period), p_actividad: activity.trim() })
+        : mode === 'modify' ? await api.modify(row.id, nextPeriod)
+          : mode === 'delete' ? row : await api.cancel(row.id)
       onSaved(saved, mode)
       onClose()
     } catch (failure) {
@@ -87,12 +118,101 @@ function ReservationDialog({ selection, onClose, onSaved, onConflict }) {
       <span><Clock3 size={14} /> {formatPeriod(period?.p_inicio || row.inicio, period?.p_fin || row.fin)}</span>
       {row && <code>{row.id}</code>}
     </div>
+    {selection.editable && <PeriodInputs value={draft} onChange={setDraft} disabled={busy} />}
     {mode === 'create' && <><label>Actividad académica<textarea required maxLength="500" rows="4" autoComplete="off" disabled={busy} value={activity} onChange={e => setActivity(e.target.value)} placeholder="Ej.: presentación del proyecto de Ingeniería de Software" /></label><p className="hint">La disponibilidad se comprobará nuevamente al confirmar la reserva.</p></>}
     {mode === 'modify' && <><PeriodInputs value={draft} onChange={setDraft} disabled={busy} /><p className="hint">El identificador se conserva. Si el nuevo horario está ocupado, tu reserva original se mantiene.</p></>}
+    {mode === 'delete' && <p>¿Confirmas que quieres eliminar esta reserva? Se retirará del historial.{row.estado === 'ACTIVA' && ' El horario quedará disponible.'}</p>}
     {mode === 'cancel' && <p>¿Confirmas que quieres cancelar esta reserva? El equipo quedará disponible y el registro se conservará en el historial.</p>}
     {error && <ErrorNotice error={error} />}
-    <div className="reservas-dialog-actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>Volver</button><button type="submit" disabled={busy}>{busy ? 'Procesando…' : mode === 'create' ? 'Confirmar reserva' : mode === 'modify' ? 'Guardar cambios' : 'Sí, cancelar reserva'}</button></div>
+    <div className="reservas-dialog-actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>Volver</button><button type="submit" disabled={busy}>{busy ? 'Procesando…' : confirmLabel}</button></div>
   </form></Dialog>
+}
+
+function occupiedOnDate(reservations, date) {
+  return reservations.flatMap(({ inicio, fin }) => {
+    const start = periodFields(inicio)
+    // The free periods use whole minutes, including for reservations created with seconds.
+    const end = periodFields(Math.ceil(Date.parse(fin) / 60000) * 60000)
+    if (date < start.date || date > end.date) return []
+    const from = date === start.date ? start.time : '00:00'
+    const until = date === end.date ? end.time : '24:00'
+    return from < until ? [{ start: from, end: until }] : []
+  }).sort((a, b) => a.start.localeCompare(b.start))
+}
+
+function freePeriods(busy, start) {
+  const periods = []
+  const end = '23:59'
+  for (const slot of busy) {
+    if (start < slot.start) periods.push({ start, end: slot.start })
+    if (slot.end > start) start = slot.end
+  }
+  if (start < end) periods.push({ start, end })
+  return periods
+}
+
+function EquipmentCalendar({ selection, version, onClose, onSelect, role }) {
+  const { equipment, date: preferredDate } = selection
+  const clock = useEcuadorClock()
+  const [selectedDate, setSelectedDate] = useState(preferredDate)
+  const [selectionError, setSelectionError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const date = selectedDate >= clock.date ? selectedDate : clock.date
+  const request = useRequest(() => api.occupied(equipment.equipo_id), [equipment.equipo_id, version, retry])
+  const occupied = request.data || []
+  const product = equipment.producto
+  const busy = occupiedOnDate(occupied, date)
+  const roles = product?.roles_permitidos || ['ESTUDIANTE', 'DOCENTE']
+  const enabled = equipment.habilitado && product?.habilitado !== false && roles.includes(role) &&
+    (!product?.disponible_desde || date >= product.disponible_desde) &&
+    (!product?.disponible_hasta || date <= product.disponible_hasta)
+  const available = enabled && request.data ? freePeriods(busy, date === clock.date ? clock.time : '00:00') : []
+  const presets = presetPeriods.filter(([start, end]) =>
+    available.some(period => period.start <= start && period.end >= end))
+  function choose(slot, preset) {
+    const now = ecuadorDateTime()
+    const current = date < now.date ? [] : freePeriods(busy, date === now.date ? now.time : '00:00')
+    const free = preset
+      ? current.find(period => period.start <= slot.start && period.end >= slot.end)
+      : current.find(period => period.end === slot.end && period.start >= slot.start)
+    if (!free) {
+      setSelectionError('Ese turno ya comenzó o no está disponible. Elige otro horario.')
+      return
+    }
+    const period = buildReservationPeriod({ date, ...(preset ? slot : free) })
+    onSelect({ mode: 'create', equipment, period, editable: true })
+  }
+  function slotButton(slot, preset) {
+    const { start, end } = slot
+    return <button className="secondary small" key={start} type="button" onClick={() => choose(slot, preset)}
+      aria-label={`Reservar de ${start} a ${end}`}>{start}–{end}</button>
+  }
+  const customPeriods = available.filter(period => !presets.some(([start, end]) => period.start === start && period.end === end))
+  return <Dialog title={`Calendario de ${equipment.nombre}`} onClose={onClose}>
+    <DatePicker inline label="Días del equipo" value={date} minimum={clock.date} onChange={day => {
+        setSelectedDate(day)
+        setSelectionError('')
+      }}
+      isOccupied={day => occupiedOnDate(occupied, day).length > 0} />
+    {request.loading ? <p role="status">Cargando horarios…</p> : request.error ? <ErrorNotice error={request.error} onRetry={() => setRetry(value => value + 1)} /> :
+      <div className="reservas-calendar-details">
+        <p role="status">{date} · Hora de Ecuador continental</p>
+        <section aria-label="Horarios ocupados"><h3>Horarios ocupados</h3>
+          <p>{busy.length ? busy.map(slot => `${slot.start}–${slot.end}`).join(' · ') : 'Sin reservas para esta fecha.'}</p>
+        </section>
+        <section aria-label="Horarios disponibles"><h3>Horarios disponibles</h3>
+          {presets.length > 0 && <div className="reservas-calendar-periods" aria-label="Turnos predefinidos de dos horas">
+            {presets.map(([start, end]) => slotButton({ start, end }, true))}
+          </div>}
+          {customPeriods.length > 0 && <details className="reservas-calendar-custom" key={date} open={presets.length ? undefined : true}>
+            <summary>Elegir otro horario</summary>
+            <div className="reservas-calendar-periods">{customPeriods.map(slot => slotButton(slot, false))}</div>
+          </details>}
+          {!available.length && <p>{enabled ? 'No quedan tramos disponibles para esta fecha.' : 'El equipo no admite reservas para tu cuenta en esta fecha.'}</p>}
+          {selectionError && <p className="message error" role="alert">{selectionError}</p>}
+        </section>
+      </div>}
+  </Dialog>
 }
 
 function Availability({ allowBooking, version, onSelect, equipment, role }) {
@@ -101,12 +221,15 @@ function Availability({ allowBooking, version, onSelect, equipment, role }) {
   const [validation, setValidation] = useState(null)
   const [retry, setRetry] = useState(0)
   const request = useRequest(() => api.availability(query.params), [query, version, retry], Boolean(query))
-  const items = request.data || []
+  const catalog = equipment.filter(item =>
+    (!draft.type || item.tipo === draft.type) &&
+    (item.nombre + ' ' + item.codigo_inventario).toLocaleLowerCase().includes(draft.search.trim().toLocaleLowerCase()))
+  const items = query ? (request.data || []) : catalog.map(item => ({ ...item, equipo_id: item.id }))
   function change(next) { setDraft(next); setQuery(null); setValidation(null) }
   function search(event) {
     event.preventDefault()
     try {
-      const period = buildPeriod(draft)
+      const period = buildReservationPeriod(draft)
       setValidation(null)
       setQuery({ period, params: { ...period, p_tipo: draft.type || null, p_busqueda: draft.search.trim() || null } })
     } catch (failure) { setQuery(null); setValidation(failure) }
@@ -120,20 +243,26 @@ function Availability({ allowBooking, version, onSelect, equipment, role }) {
       </form>{validation && <ErrorNotice error={validation} />}
     </section>
     <section className="panel" aria-busy={request.loading}><div className="reservas-section-heading"><h3>Equipos</h3>{query && !request.loading && !request.error && <span className="hint">{items.filter(item => item.disponible).length} disponibles de {items.length} · hora de Ecuador</span>}</div>
-      {!query ? <p className="reservas-empty"><CalendarDays size={28} /> Consulta un período para ver la disponibilidad.</p>
-        : request.loading ? <p className="reservas-empty" role="status">Comprobando disponibilidad…</p>
+      {!query && <p className="muted">Consulta un período o abre el calendario de un equipo.</p>}
+      {request.loading ? <p className="reservas-empty" role="status">Comprobando disponibilidad…</p>
         : request.error ? <ErrorNotice error={request.error} onRetry={() => setRetry(value => value + 1)} />
         : !items.length ? <p className="reservas-empty">No se encontraron equipos con esos filtros. Prueba otro nombre o tipo.</p>
-        : <>{!items.some(item => item.disponible) && <p className="notice" role="status">No hay equipos disponibles para este período. Prueba otro horario o revisa los filtros.</p>}<div className="reservas-equipment-grid">{items.map(item => { const product = equipment.find(unit => unit.id === item.equipo_id)?.producto; const roles = product?.roles_permitidos || ['ESTUDIANTE', 'DOCENTE']; return <article className="reservas-equipment-card" key={item.equipo_id}>
-          <div className="reservas-card-top"><span className="icon-box"><Laptop size={20} /></span><span className={`reservas-status ${item.disponible ? 'is-active' : 'is-cancelled'}`}>{item.disponible ? 'Disponible' : !item.habilitado ? 'No habilitado' : 'No disponible'}</span></div>
+        : <>{query && !items.some(item => item.disponible) && <p className="notice" role="status">No hay equipos disponibles para este período. Prueba otro horario o revisa los filtros.</p>}<div className="reservas-equipment-grid">{items.map(item => {
+          const product = equipment.find(unit => unit.id === item.equipo_id)?.producto
+          const roles = product?.roles_permitidos || ['ESTUDIANTE', 'DOCENTE']
+          return <article className="reservas-equipment-card" key={item.equipo_id}>
+          <div className="reservas-card-top"><span className="icon-box"><Laptop size={20} /></span>{(query || !item.habilitado) && <span className={`reservas-status ${item.disponible ? 'is-active' : 'is-cancelled'}`}>{item.disponible ? 'Disponible' : !item.habilitado ? 'No habilitado' : 'No disponible'}</span>}</div>
           <h4>{item.nombre}</h4><code>{item.codigo_inventario}</code><p>{EQUIPMENT_TYPES.find(([id]) => id === item.tipo)?.[1] || item.tipo}</p>
-          {product && <p>Disponibilidad: {product.disponible_desde || 'sin límite'} — {product.disponible_hasta || 'sin límite'}</p>}<p>Reservan: {roles.map(value => ROLE_LABELS[value]).join(', ')}</p>{allowBooking && roles.includes(role) && <button type="button" disabled={!item.disponible} onClick={() => onSelect({ mode: 'create', equipment: item, period: query.period })}>Reservar equipo</button>}
+          {product && <p>Disponibilidad: {product.disponible_desde || 'sin límite'} — {product.disponible_hasta || 'sin límite'}</p>}<p>Reservan: {roles.map(value => ROLE_LABELS[value]).join(', ')}</p><div className="reservas-equipment-actions">
+            <button type="button" className="secondary" aria-label={`Calendario de ${item.nombre}`} onClick={() => onSelect({ mode: 'calendar', equipment: { ...item, producto: product }, date: draft.date })}><CalendarDays size={16} /> Calendario</button>
+            {query && allowBooking && roles.includes(role) && <button type="button" disabled={!item.disponible} onClick={() => onSelect({ mode: 'create', equipment: item, period: query.period })}>Reservar equipo</button>}
+          </div>
         </article>})}</div></>}
     </section>
   </>
 }
 
-function ReservationList({ history, equipment, version, onSelect }) {
+function ReservationList({ history, equipment, version, onSelect, role }) {
   const [draft, setDraft] = useState(emptyFilters)
   const [filters, setFilters] = useState(emptyFilters)
   const [page, setPage] = useState(1)
@@ -161,8 +290,8 @@ function ReservationList({ history, equipment, version, onSelect }) {
     </div><div className="reservas-inline-actions"><button type="submit" disabled={request.loading}>Aplicar filtros</button><button type="button" className="secondary" onClick={() => { setDraft(emptyFilters); setFilters({ ...emptyFilters }); setPage(1); setValidation(null) }}>Limpiar filtros</button></div></form>
     {validation && <ErrorNotice error={validation} />}{history && users.error && <ErrorNotice error={new Error('No se pudo cargar el selector de solicitantes. Puedes consultar el historial o reintentar al volver a abrir esta pestaña.')} />}
     {request.loading ? <p className="reservas-empty" role="status">Cargando reservas…</p> : request.error ? <ErrorNotice error={request.error} onRetry={() => setRetry(value => value + 1)} /> : <>
-      <div className="table-wrap"><table className="reservas-table"><caption className="reservas-sr-only">{history ? 'Reservas de estudiantes y docentes' : 'Reservas de tu cuenta'} — horarios de Ecuador</caption><thead><tr><th>Reserva</th>{history && <th>Solicitante</th>}<th>Equipo</th><th>Fecha y horario</th><th>Actividad</th><th>Estado</th>{!history && <th>Acciones</th>}</tr></thead>
-      <tbody>{items.length ? items.map(row => <tr key={row.id}><td><code className="reservas-id">{row.id}</code></td>{history && <td>{row.solicitante_nombre}<small>{ROLE_LABELS[row.solicitante_rol]}</small></td>}<td><strong>{row.equipo_nombre}</strong><small>{row.codigo_inventario}</small></td><td>{formatPeriod(row.inicio, row.fin)}</td><td className="reservas-activity">{row.actividad}</td><td><Status state={row.estado} /></td>{!history && <td>{row.estado === 'ACTIVA' ? <div className="reservas-row-actions"><button type="button" className="secondary small" onClick={() => onSelect({ mode: 'modify', row })}><Pencil size={13} /> Modificar</button><button type="button" className="secondary small" onClick={() => onSelect({ mode: 'cancel', row })}><Ban size={13} /> Cancelar</button></div> : <span className="muted">Sin acciones</span>}</td>}</tr>) : <tr><td colSpan={7} className="empty">{page > 1 ? 'Esta página ya no tiene resultados. Vuelve a la página anterior.' : history ? 'No hay reservas que coincidan con los filtros.' : 'No tienes reservas que coincidan con los filtros.'}</td></tr>}</tbody></table></div>
+      <div className="table-wrap"><table className="reservas-table"><caption className="reservas-sr-only">{history ? 'Reservas de estudiantes y docentes' : 'Reservas de tu cuenta'} — horarios de Ecuador</caption><thead><tr><th>Reserva</th>{history && <th>Solicitante</th>}<th>Equipo</th><th>Fecha y horario</th><th>Actividad</th><th>Estado</th>{(!history || canDelete(role)) && <th>Acciones</th>}</tr></thead>
+      <tbody>{items.length ? items.map(row => <tr key={row.id}><td><code className="reservas-id">{row.id}</code></td>{history && <td>{row.solicitante_nombre}<small>{ROLE_LABELS[row.solicitante_rol]}</small></td>}<td><strong>{row.equipo_nombre}</strong><small>{row.codigo_inventario}</small></td><td>{formatPeriod(row.inicio, row.fin)}</td><td className="reservas-activity">{row.actividad}</td><td><Status state={row.estado} /></td>{(!history || canDelete(role)) && <td><div className="reservas-row-actions">{!history && row.estado === 'ACTIVA' && <><button type="button" className="secondary small" onClick={() => onSelect({ mode: 'modify', row })}><Pencil size={13} /> Modificar</button><button type="button" className="secondary small" onClick={() => onSelect({ mode: 'cancel', row })}><Ban size={13} /> Cancelar</button></>}{canDelete(role) && <button type="button" className="secondary small" onClick={() => onSelect({ mode: 'delete', row })}><Trash2 size={13} /> Eliminar</button>}{!canDelete(role) && row.estado !== 'ACTIVA' && <span className="muted">Sin acciones</span>}</div></td>}</tr>) : <tr><td colSpan={history && canDelete(role) ? 8 : 7} className="empty">{page > 1 ? 'Esta página ya no tiene resultados. Vuelve a la página anterior.' : history ? 'No hay reservas que coincidan con los filtros.' : 'No tienes reservas que coincidan con los filtros.'}</td></tr>}</tbody></table></div>
       <div className="reservas-pagination"><span>{items.length ? `${total} reservas · página ${page} de ${pages}` : `Página ${page}`} · hora de Ecuador</span><div><button type="button" className="secondary small" disabled={page === 1} onClick={() => setPage(value => value - 1)}>Anterior</button><button type="button" className="secondary small" disabled={!items.length || page >= pages} onClick={() => setPage(value => value + 1)}>Siguiente</button></div></div>
     </>}
   </section>
@@ -188,12 +317,14 @@ export default function Reservas({ session }) {
       : !authorized ? <div className="panel"><h3>Cuenta pendiente de autorización</h3><p>Tu sesión está iniciada, pero necesitas autorización de LABFIS para utilizar este módulo. Solicítala al personal del laboratorio.</p><button type="button" className="secondary" onClick={() => setRetry(value => value + 1)}><RefreshCw size={15} /> Comprobar autorización</button></div>
       : <><div className="reservas-account"><span><CheckCircle2 size={17} /> {profile.data.nombre}</span><span>{ROLE_LABELS[role]}</span></div>
         <div className="tabs" role="tablist" aria-label="Secciones de reservas"><button id="reservas-tab-availability" role="tab" aria-controls="reservas-tab-panel" aria-selected={tab === 'availability'} className={tab === 'availability' ? 'active' : ''} onClick={() => setTab('availability')}>Disponibilidad</button>{canReserve(role) && <button id="reservas-tab-own" role="tab" aria-controls="reservas-tab-panel" aria-selected={tab === 'own'} className={tab === 'own' ? 'active' : ''} onClick={() => setTab('own')}>Mis reservas</button>}{canViewHistory(role) && <button id="reservas-tab-history" role="tab" aria-controls="reservas-tab-panel" aria-selected={tab === 'history'} className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>Historial general</button>}</div>
-        {success && <div className="message success" role="status"><div className="reservas-section-heading"><strong>{success.mode === 'create' ? 'Reserva confirmada' : success.mode === 'modify' ? 'Reserva modificada' : 'Reserva cancelada'}</strong><button type="button" className="secondary small" aria-label="Cerrar confirmación" onClick={() => setSuccess(null)}><X size={14} /></button></div><p><code className="reservas-id">{success.row.id}</code></p><p>{equipment.find(item => item.id === success.row.equipo_id)?.nombre || 'Equipo reservado'} · {formatPeriod(success.row.inicio, success.row.fin)}</p><Status state={success.row.estado} /></div>}
+        {success && <div className="message success" role="status"><div className="reservas-section-heading"><strong>{success.mode === 'create' ? 'Reserva confirmada' : success.mode === 'modify' ? 'Reserva modificada' : success.mode === 'delete' ? 'Reserva eliminada' : 'Reserva cancelada'}</strong><button type="button" className="secondary small" aria-label="Cerrar confirmación" onClick={() => setSuccess(null)}><X size={14} /></button></div><p><code className="reservas-id">{success.row.id}</code></p><p>{equipment.find(item => item.id === success.row.equipo_id)?.nombre || 'Equipo reservado'} · {formatPeriod(success.row.inicio, success.row.fin)}</p>{success.mode !== 'delete' && <Status state={success.row.estado} />}</div>}
         {catalog.error && <ErrorNotice error={catalog.error} onRetry={() => setRetry(value => value + 1)} />}
         <div id="reservas-tab-panel" role="tabpanel" aria-labelledby={`reservas-tab-${tab}`}>
-          {tab === 'availability' ? <Availability equipment={equipment} role={role} allowBooking={canReserve(role)} version={version} onSelect={setSelection} /> : catalog.loading ? <p className="panel" role="status">Cargando catálogo…</p> : <ReservationList key={tab} history={tab === 'history'} equipment={equipment} version={version} onSelect={setSelection} />}
+          {tab === 'availability' ? <Availability equipment={equipment} role={role} allowBooking={canReserve(role)} version={version} onSelect={setSelection} /> : catalog.loading ? <p className="panel" role="status">Cargando catálogo…</p> : <ReservationList key={tab} role={role} history={tab === 'history'} equipment={equipment} version={version} onSelect={setSelection} />}
         </div>
-        {selection && <ReservationDialog selection={selection} onClose={() => setSelection(null)} onSaved={onSaved} onConflict={() => setVersion(value => value + 1)} />}
+        {selection?.mode === 'calendar'
+          ? <EquipmentCalendar selection={selection} version={version} role={role} onClose={() => setSelection(null)} onSelect={setSelection} />
+          : selection && <ReservationDialog selection={selection} onClose={() => setSelection(null)} onSaved={onSaved} onConflict={() => setVersion(value => value + 1)} />}
       </>}
   </div>
 }

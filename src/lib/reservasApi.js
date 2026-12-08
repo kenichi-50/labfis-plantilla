@@ -1,3 +1,4 @@
+import { assertBookableStart, ecuadorDateTime } from './reservationDates'
 export const EQUIPMENT_TYPES = [
   ['PROYECTOR', 'Proyectores'], ['LAPTOP', 'Laptops'], ['CAMARA', 'Cámaras'],
   ['CABLE', 'Cables'], ['ADAPTADOR', 'Adaptadores'],
@@ -5,6 +6,7 @@ export const EQUIPMENT_TYPES = [
 export const ROLE_LABELS = { ESTUDIANTE: 'Estudiante', DOCENTE: 'Docente', PERSONAL: 'Personal del laboratorio', ADMINISTRADOR: 'Administrador' }
 export const canReserve = role => ['ESTUDIANTE', 'DOCENTE', 'PERSONAL', 'ADMINISTRADOR'].includes(role)
 export const canViewHistory = role => ['PERSONAL', 'ADMINISTRADOR'].includes(role)
+export const canDelete = canViewHistory
 export const isKnownRole = role => canReserve(role) || canViewHistory(role)
 
 export function buildPeriod({ date, start, end }) {
@@ -20,14 +22,15 @@ export function buildPeriod({ date, start, end }) {
   return { p_inicio: `${date}T${start}:00-05:00`, p_fin: `${date}T${end}:00-05:00` }
 }
 
+export function buildReservationPeriod(value, now = new Date()) {
+  const period = buildPeriod(value)
+  assertBookableStart(value.date, value.start, now)
+  return period
+}
 export function periodFields(timestamp) {
   const date = new Date(timestamp)
   if (!Number.isFinite(date.getTime())) return { date: '', time: '' }
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Guayaquil', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date).map(part => [part.type, part.value]))
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` }
+  return ecuadorDateTime(date)
 }
 
 export function formatPeriod(start, end) {
@@ -59,7 +62,18 @@ export function createReservasApi(client) {
     if (!row?.id) throw new Error('No se recibió la confirmación. Actualiza tus reservas antes de volver a intentarlo.')
     return row
   }
+  async function occupied(equipmentId) {
+    const rows = []
+    const pageSize = 500
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await result(client.rpc('reservas_horarios_ocupados')
+        .eq('equipo_id', equipmentId).order('id').range(offset, offset + pageSize - 1))
+      rows.push(...page)
+      if (page.length < pageSize) return rows
+    }
+  }
   return {
+    occupied,
     profile: id => result(client.from('reservas_usuarios').select('usuario_id,nombre,rol,autorizado').eq('usuario_id', id).maybeSingle()),
     equipment: () => result(client.from('reservas_equipos').select('id,nombre,codigo_inventario,tipo,habilitado,producto:reservas_productos(disponible_desde,disponible_hasta,roles_permitidos,habilitado)').order('nombre')),
     users: () => result(client.from('reservas_usuarios').select('usuario_id,nombre,rol').order('nombre')),
@@ -70,6 +84,10 @@ export function createReservasApi(client) {
     modify: (id, period) => mutation(client.rpc('reservas_modificar', {
       p_reserva_id: id, p_inicio: period.p_inicio, p_fin: period.p_fin,
     })),
+    remove: async id => {
+      const deleted = await result(client.rpc('reservas_eliminar', { p_reserva_id: id }))
+      if (deleted !== id) throw new Error('No se recibió la confirmación de eliminación. Actualiza el historial.')
+    },
     cancel: id => mutation(client.rpc('reservas_cancelar', { p_reserva_id: id })),
     list: params => result(client.rpc('reservas_consultar', params)),
   }

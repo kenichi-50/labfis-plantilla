@@ -1,0 +1,5 @@
+.time-picker{padding:0;margin:0;border:0;min-width:0}
+.time-picker legend{padding:0;margin-bottom:7px;color:#38516f;font-size:13px;font-weight:700}
+.time-picker-controls{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:5px}
+.time-picker-controls select{width:100%;min-width:0;min-height:44px;margin:0;font-variant-numeric:tabular-nums}
+@media(max-width:650px){.time-picker-controls select{font-size:16px}}
