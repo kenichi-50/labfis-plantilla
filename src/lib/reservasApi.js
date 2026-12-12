@@ -1,8 +1,21 @@
-import { assertBookableStart, ecuadorDateTime } from './reservationDates'
+import { assertBookableStart, ecuadorDateTime, addDays } from './reservationDates'
 export const EQUIPMENT_TYPES = [
   ['PROYECTOR', 'Proyectores'], ['LAPTOP', 'Laptops'], ['CAMARA', 'Cámaras'],
   ['CABLE', 'Cables'], ['ADAPTADOR', 'Adaptadores'],
 ]
+export function equipmentTypes(rows) {
+  const types = new Map(EQUIPMENT_TYPES.map(([codigo, nombre]) => [codigo, { codigo, nombre, reglas: [] }]))
+  for (const row of rows || []) {
+    if (row.codigo) types.set(row.codigo, row)
+  }
+  return [...types.values()]
+}
+export const MOVEMENTS_PAGE_SIZE = 20
+
+export function literalSearchPattern(search) {
+  return search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 export const ROLE_LABELS = { ESTUDIANTE: 'Estudiante', DOCENTE: 'Docente', PERSONAL: 'Personal del laboratorio', ADMINISTRADOR: 'Administrador' }
 export const canReserve = role => ['ESTUDIANTE', 'DOCENTE', 'PERSONAL', 'ADMINISTRADOR'].includes(role)
 export const canViewHistory = role => ['PERSONAL', 'ADMINISTRADOR'].includes(role)
@@ -39,7 +52,7 @@ export function formatPeriod(start, end) {
 }
 
 export function reservationError(error) {
-  if (error?.code === '23P01') return 'El equipo ya está reservado en ese horario. Consulta la disponibilidad y elige otro período. Si estabas modificando, tu reserva original se conserva.'
+  if (error?.code === '23P01') return 'El producto o la unidad ya no tiene disponibilidad en ese horario. Si estabas modificando, tu reserva original se conserva.'
   if (error?.code === '42501') return 'No tienes permiso para esta operación. Comprueba tu sesión y la autorización de tu cuenta.'
   if (['PGRST202', 'PGRST205', '42P01'].includes(error?.code)) return 'El servicio de reservas aún no está habilitado. Contacta al responsable del laboratorio.'
   if (['PGRST301', 'PGRST303'].includes(error?.code)) return 'Tu sesión ha caducado. Vuelve a iniciar sesión.'
@@ -74,12 +87,49 @@ export function createReservasApi(client) {
   }
   return {
     occupied,
+    types: () => result(client.from('reservas_tipos').select('codigo,nombre,reglas:reservas_reglas_tipo(rol,minutos_base,minutos_extra)').order('nombre')),
+    extend: (id, end) => mutation(client.rpc('reservas_extender', { p_reserva_id: id, p_fin: end })),
+    deliveries: async ({ date, search, ascending, page }) => {
+      const query = client.from('reservas')
+        .select('id,usuario_id,solicitante_nombre,solicitante_rol,inicio,fin,producto:reservas_productos(nombre),equipo:reservas_equipos!reservas_equipo_id_fkey(nombre,codigo_inventario),entrega:reservas_entregas(codigo_inventario,entregado_en)', { count: 'exact' })
+        .in('estado', ['PENDIENTE', 'ACTIVA'])
+      if (date) query.lt('inicio', `${addDays(date, 1)}T00:00:00-05:00`).gt('fin', `${date}T00:00:00-05:00`)
+      if (search) query.filter('solicitante_nombre', 'imatch', literalSearchPattern(search))
+      const start = (page - 1) * MOVEMENTS_PAGE_SIZE
+      const { data, count, error } = await query.order('inicio', { ascending }).order('id')
+        .range(start, start + MOVEMENTS_PAGE_SIZE - 1)
+      if (error) throw error
+      return { rows: data || [], total: count ?? 0 }
+    },
+    returns: ({ registered, search, page, ascending }) => result(client.rpc('reservas_listar_devoluciones_por_fecha', {
+      p_registradas: registered, p_busqueda: search || null, p_pagina: page, p_ascendente: ascending,
+    })),
+    returnEquipment: ({ reservationId, code, condition, note }) => mutation(client.rpc('reservas_registrar_devolucion', {
+      p_reserva_id: reservationId, p_codigo: code, p_condicion: condition, p_observaciones: note,
+    })),
+    restrict: (id, until) => mutation(client.rpc('reservas_restringir_por_devolucion', { p_devolucion_id: id, p_hasta: until })),
+    liftRestriction: id => mutation(client.rpc('reservas_levantar_restriccion', { p_id: id })),
+    findReception: (search, isReturn) => result(client.rpc('reservas_buscar_recepcion', { p_busqueda: search, p_devolucion: isReturn })),
+    returnByReservation: (id, validation, condition, note) => mutation(client.rpc('reservas_devolver_por_reserva', {
+      p_reserva_id: id, p_validacion: validation, p_condicion: condition, p_observaciones: note,
+    })),
+    deliver: async (id, validation, unitId) => {
+      const data = await result(client.rpc('reservas_entregar_por_reserva', {
+        p_reserva_id: id, p_validacion: validation, p_unidad_id: unitId,
+      }))
+      const record = Array.isArray(data) ? data[0] : data
+      if (!record?.entregado_en) throw new Error('No se recibió la confirmación de entrega.')
+      return record
+    },
     profile: id => result(client.from('reservas_usuarios').select('usuario_id,nombre,rol,autorizado').eq('usuario_id', id).maybeSingle()),
-    equipment: () => result(client.from('reservas_equipos').select('id,nombre,codigo_inventario,tipo,habilitado,producto:reservas_productos(disponible_desde,disponible_hasta,roles_permitidos,habilitado)').order('nombre')),
+    products: () => result(client.from('reservas_productos')
+      .select('id,nombre,tipo,habilitado,disponible_desde,disponible_hasta,roles_permitidos,unidades:reservas_equipos(id,codigo_inventario,habilitado)')
+      .order('nombre')),
+    unitsFor: id => result(client.rpc('reservas_unidades_para_entrega', { p_reserva_id: id })),
     users: () => result(client.from('reservas_usuarios').select('usuario_id,nombre,rol').order('nombre')),
     availability: params => result(client.rpc('reservas_disponibilidad', params)),
-    create: params => mutation(client.rpc('reservas_crear', {
-      p_equipo_id: params.p_equipo_id, p_inicio: params.p_inicio, p_fin: params.p_fin, p_actividad: params.p_actividad,
+    create: ({ p_producto_id, p_inicio, p_fin, p_actividad }) => mutation(client.rpc('reservas_solicitar_producto', {
+      p_producto_id, p_inicio, p_fin, p_actividad,
     })),
     modify: (id, period) => mutation(client.rpc('reservas_modificar', {
       p_reserva_id: id, p_inicio: period.p_inicio, p_fin: period.p_fin,

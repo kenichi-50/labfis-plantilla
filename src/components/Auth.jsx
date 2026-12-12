@@ -13,10 +13,12 @@ function authMessage(error) {
   return error?.message || 'No se pudo completar el acceso. Vuelve a intentarlo.'
 }
 
-export default function Auth({ onAuthenticated, sessionError, onRetry }) {
-  const [mode, setMode] = useState('login')
+export default function Auth({ onAuthenticated, sessionError, onRetry, initialMode = 'login', recoverySession = false, onExitRecovery }) {
+  const [mode, setMode] = useState(initialMode)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [passwordUpdated, setPasswordUpdated] = useState(false)
   const [name, setName] = useState('')
   const [requestedRole, setRequestedRole] = useState('ESTUDIANTE')
   const [showPassword, setShowPassword] = useState(false)
@@ -25,18 +27,47 @@ export default function Auth({ onAuthenticated, sessionError, onRetry }) {
   const [message, setMessage] = useState('')
   const submitting = useRef(false)
   const registering = mode === 'register'
-  function changeMode(next) { setMode(next); setPassword(''); setShowPassword(false); setError(''); setMessage('') }
+  const requesting = !recoverySession && mode === 'recover'
+  const title = recoverySession ? 'Establece tu nueva contraseña' : requesting ? 'Recupera tu contraseña' : registering ? 'Crea tu cuenta' : 'Bienvenido a SIGELAB'
+  const action = recoverySession ? 'Guardar nueva contraseña' : requesting ? 'Enviar enlace' : registering ? 'Solicitar cuenta' : 'Ingresar'
+  const description = recoverySession ? 'Escribe y confirma una contraseña de al menos 6 caracteres.'
+    : requesting ? 'Ingresa el correo asociado a tu cuenta para recibir un enlace.'
+      : registering ? 'Solicita acceso a los servicios del laboratorio.' : 'Ingresa para acceder al inicio y a los módulos de LABFIS.'
+  function changeMode(next) {
+    if (next === 'login' && onExitRecovery) { onExitRecovery(); return }
+    setMode(next); setPassword(''); setConfirmation(''); setShowPassword(false); setError(''); setMessage('')
+  }
   async function submit(event) {
     event.preventDefault()
     if (submitting.current) return
     setError(''); setMessage('')
     if (!supabase || !isConfigured) { setError('El servicio de acceso aún no está configurado. Contacta al responsable del laboratorio.'); return }
-    if (!email.trim() || !password) { setError('Ingresa tu correo y contraseña.'); return }
+    if (recoverySession && (password.length < 6 || password !== confirmation)) {
+      setError('Usa al menos 6 caracteres y comprueba que ambas contraseñas coincidan.'); return
+    }
+    if (requesting && !email.trim()) { setError('Ingresa el correo de tu cuenta.'); return }
+    if (!requesting && !recoverySession && (!email.trim() || !password)) { setError('Ingresa tu correo y contraseña.'); return }
     if (registering && (!name.trim() || password.length < 6 || !['ESTUDIANTE', 'DOCENTE'].includes(requestedRole))) {
       setError('Completa tu nombre, el tipo de cuenta y una contraseña de al menos 6 caracteres.'); return
     }
     submitting.current = true; setBusy(true)
     try {
+      if (recoverySession) {
+        const { error: failure } = await supabase.auth.updateUser({ password })
+        if (failure) throw failure
+        setPassword('')
+        setConfirmation('')
+        setPasswordUpdated(true)
+        return
+      }
+      if (requesting) {
+        const { error: failure } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: new URL('/', window.location.origin).href,
+        })
+        if (failure) throw failure
+        setMessage('Si el correo está registrado, recibirás un enlace para cambiar tu contraseña.')
+        return
+      }
       const credentials = { email: registering ? email.trim() : loginIdentity(email), password }
       // Estos metadatos expresan una SOLICITUD, nunca un permiso efectivo.
       const { data, error: failure } = registering
@@ -58,17 +89,23 @@ export default function Auth({ onAuthenticated, sessionError, onRetry }) {
       <div className="auth-feature"><ShieldCheck size={22} /><div><strong>Acceso según tu perfil</strong><span>Estudiantes, docentes y personal de LABFIS.</span></div></div>
     </div><p className="auth-intro-footer">Facultad de Ingeniería de Sistemas · LABFIS</p>
   </section><section className="auth-form-side" aria-label="Acceso a SIGELAB"><div className="auth-form-card">
-    <div className="auth-switch" aria-label="Opciones de acceso"><button type="button" className={!registering ? 'selected' : ''} aria-pressed={!registering} disabled={busy} onClick={() => changeMode('login')}>Iniciar sesión</button><button type="button" className={registering ? 'selected' : ''} aria-pressed={registering} disabled={busy} onClick={() => changeMode('register')}>Crear cuenta</button></div>
-    <h2>{registering ? 'Crea tu cuenta' : 'Bienvenido a SIGELAB'}</h2><p className="auth-description">{registering ? 'Solicita acceso a los servicios del laboratorio.' : 'Ingresa para acceder al inicio y a los módulos de LABFIS.'}</p>
+    {!requesting && !recoverySession && <div className="auth-switch" aria-label="Opciones de acceso"><button type="button" className={!registering ? 'selected' : ''} aria-pressed={!registering} disabled={busy} onClick={() => changeMode('login')}>Iniciar sesión</button><button type="button" className={registering ? 'selected' : ''} aria-pressed={registering} disabled={busy} onClick={() => changeMode('register')}>Crear cuenta</button></div>}
+    <h2>{title}</h2><p className="auth-description">{description}</p>
     {!isConfigured && <div className="message error" role="alert">El servicio de acceso aún no está configurado. Contacta al responsable del laboratorio.</div>}
     {sessionError && <div className="message error" role="alert"><p>{sessionError}</p>{onRetry && <button type="button" className="secondary small" disabled={busy} onClick={onRetry}>Reintentar conexión</button>}</div>}
-    <form onSubmit={submit} className="auth-login-form" aria-label={registering ? 'Registro de cuenta' : 'Inicio de sesión'}>
+    {passwordUpdated && recoverySession ? <div className="auth-login-form">
+      <div className="message success" role="status">Contraseña actualizada.</div>
+      <button type="button" className="auth-submit" onClick={onExitRecovery}>Continuar</button>
+    </div> : <form onSubmit={submit} className="auth-login-form" aria-label={registering ? 'Registro de cuenta' : requesting || recoverySession ? title : 'Inicio de sesión'}>
       {registering && <><label>Nombre completo<input required maxLength="200" autoComplete="name" value={name} disabled={busy} onChange={event => setName(event.target.value)} placeholder="Tu nombre y apellido" /></label><label>Tipo de cuenta solicitado<select value={requestedRole} disabled={busy} onChange={event => setRequestedRole(event.target.value)}><option value="ESTUDIANTE">Estudiante</option><option value="DOCENTE">Docente</option></select></label></>}
-      <label>{registering ? 'Correo electrónico' : 'Correo electrónico o usuario'}<input type={registering ? 'email' : 'text'} required autoComplete="username" autoCapitalize="none" spellCheck="false" value={email} disabled={busy} onChange={event => setEmail(event.target.value)} placeholder={registering ? 'tu.correo@ejemplo.edu.ec' : 'Tu correo o admin'} /></label>
-      <label htmlFor="auth-password">Contraseña</label><div className="auth-password"><input id="auth-password" type={showPassword ? 'text' : 'password'} required minLength={registering ? 6 : undefined} autoComplete={registering ? 'new-password' : 'current-password'} value={password} disabled={busy} onChange={event => setPassword(event.target.value)} placeholder={registering ? 'Al menos 6 caracteres' : 'Tu contraseña'} /><button type="button" className="auth-password-toggle" aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
+      {!recoverySession && <label>{registering || requesting ? 'Correo electrónico' : 'Correo electrónico o usuario'}<input type={registering || requesting ? 'email' : 'text'} required autoComplete="username" autoCapitalize="none" spellCheck="false" value={email} disabled={busy} onChange={event => setEmail(event.target.value)} placeholder={registering || requesting ? 'tu.correo@ejemplo.edu.ec' : 'Tu correo o admin'} /></label>}
+      {!requesting && <><label htmlFor="auth-password">{recoverySession ? 'Nueva contraseña' : 'Contraseña'}</label><div className="auth-password"><input id="auth-password" type={showPassword ? 'text' : 'password'} required minLength={registering || recoverySession ? 6 : undefined} autoComplete={registering || recoverySession ? 'new-password' : 'current-password'} value={password} disabled={busy} onChange={event => setPassword(event.target.value)} placeholder={registering || recoverySession ? 'Al menos 6 caracteres' : 'Tu contraseña'} /><button type="button" className="auth-password-toggle" aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></>}
+      {recoverySession && <label>Confirma la nueva contraseña<input type={showPassword ? 'text' : 'password'} required minLength={6} autoComplete="new-password" value={confirmation} disabled={busy} onChange={event => setConfirmation(event.target.value)} /></label>}
       {registering && <p className="auth-registration-note"><CheckCircle2 size={17} /><span>El personal validará tu solicitud antes de habilitar Reservas. Las cuentas de personal y administrador se asignan por el responsable de LABFIS.</span></p>}
       {error && <div className="message error" role="alert">{error}</div>}{message && <div className="message success" role="status">{message}</div>}
-      <button type="submit" className="auth-submit" disabled={busy || !isConfigured}>{busy ? 'Procesando…' : registering ? 'Solicitar cuenta' : 'Ingresar'}</button>
-    </form><p className="auth-form-footer">{registering ? 'El tipo solicitado no concede permisos automáticamente.' : '¿Necesitas autorización para Reservas? Contacta al personal de LABFIS.'}</p>
+      <button type="submit" className="auth-submit" disabled={busy || !isConfigured}>{busy ? 'Procesando…' : action}</button>
+      {!registering && !recoverySession && <button type="button" className="secondary auth-submit" disabled={busy} onClick={() => changeMode(requesting ? 'login' : 'recover')}>{requesting ? 'Volver al inicio de sesión' : 'Olvidé mi contraseña'}</button>}
+    </form>}
+    {!requesting && !recoverySession && <p className="auth-form-footer">{registering ? 'El tipo solicitado no concede permisos automáticamente.' : '¿Necesitas autorización para Reservas? Contacta al personal de LABFIS.'}</p>}
   </div></section></main>
 }

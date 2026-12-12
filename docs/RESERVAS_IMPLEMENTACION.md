@@ -53,10 +53,10 @@ Las comprobaciones remotas realizadas no crean ni modifican reservas. Falta una 
 
 ### Prueba manual con cuenta autorizada
 
-1. Seleccionar un equipo disponible, completar actividad y confirmar. Comprobar identificador y estado ACTIVA.
+1. Seleccionar un producto, completar la actividad y enviar la solicitud. Comprobar el estado `PENDIENTE`, el QR y la disponibilidad actualizada.
 2. Ir a Mis reservas y recargar la página: el registro debe persistir.
-3. Desde otra cuenta autorizada intentar un período superpuesto: debe fallar sin insertar otra reserva.
-4. Modificar a un período libre y verificar que mantiene el identificador. Intentar un período ocupado y verificar que mantiene el horario anterior.
+3. Completar los cupos de un turno e intentar otra solicitud para ese producto y período. Supabase rechaza la solicitud adicional.
+4. Desde **Gestión del laboratorio → Entregas**, buscar la solicitud pendiente y completar la entrega dentro del turno. Comprobar que la misma reserva queda `ACTIVA`, con una unidad y una entrega registradas.
 5. Abrir Cancelar y pulsar Volver: no debe cambiar nada. Repetir y confirmar: debe quedar CANCELADA y liberar disponibilidad.
 6. Con PERSONAL/ADMINISTRADOR consultar historial, aplicar filtros y cambiar páginas cuando haya más de diez resultados. Con ESTUDIANTE/DOCENTE no debe aparecer el historial general.
 7. Si no aparecen equipos, cargar el inventario real desde SQL administrativo; si falta autorización, habilitar la cuenta con 03_reservas_configuracion.sql.
@@ -64,4 +64,26 @@ Las comprobaciones remotas realizadas no crean ni modifican reservas. Falta una 
 
 Desde **Disponibilidad → Calendario** se pueden seleccionar días y consultar tramos ocupados y libres por equipo, aunque todavía no se haya buscado un período. El calendario ofrece turnos predefinidos de dos horas para las franjas 07:00–13:00 y 13:00–20:00. El último turno es 18:00–20:00. **Elegir otro horario** permite seleccionar otro tramo libre. La confirmación abre el horario prellenado y permite ajustarlo con menús separados de horas y minutos. Los menús respetan el minuto actual y muestran horas de fin posteriores al inicio.
 
-La migración `supabase/migrations/20261207225320_sigelab_reservas.sql` está aplicada en la base configurada. Permite reservar desde el minuto actual, consulta los turnos ocupados sin mostrar datos del solicitante y habilita la eliminación auditada. Las cinco reservas de prueba del 8 de diciembre de 2026 siguen en Supabase.
+La migración `supabase/migrations/20261207225320_sigelab_reservas.sql` está aplicada en la base configurada. Permite reservar desde el minuto actual, consulta los turnos ocupados sin mostrar datos del solicitante y habilita la eliminación auditada.
+
+## Límites y entrega
+
+En **Gestión → Tipos de producto**, el personal configura el máximo inicial y las horas adicionales por rol. El límite se aplica a cada reserva. Los tipos existentes empiezan con 2 h + 1 h para estudiantes y 2 h + 2 h para docentes. Se puede asignar un tipo nuevo desde el editor de productos.
+
+En **Mis reservas → Extender** se cambia la hora final sin mover el inicio. Supabase comprueba la duración total y los solapamientos.
+
+En **Gestión del laboratorio → Entregas**, el personal encuentra la solicitud por nombre o QR. Al retirar el producto, escanea o escribe su código de inventario, o elige una unidad disponible de la lista. Revisa la unidad seleccionada y confirma. Supabase asigna la unidad y registra la entrega en la misma transacción. El lector permite usar la cámara o cargar una foto del QR. La cámara requiere HTTPS o localhost y permiso del dispositivo.
+
+## Devoluciones y restricciones
+
+**Gestión del laboratorio → Devoluciones** muestra al personal las entregas pendientes de devolver y las devoluciones registradas. Para recibir un equipo, selecciona la entrega, escribe el código de inventario o escanea la etiqueta de la unidad, registra su estado y confirma. Supabase guarda la hora de recepción y determina si hubo retraso. Si el equipo está en mal estado, se requiere una descripción.
+
+En una devolución tardía o en mal estado, el personal puede aplicar una restricción hasta una fecha inclusive y levantarla desde esa misma devolución. La cuenta conserva sus reservas existentes, pero durante el período de restricción no puede crear, mover ni extender reservas.
+
+## QR de la reserva y búsqueda por nombre
+
+Al enviar la reserva, el mensaje **Solicitud registrada** muestra el producto, el horario y el QR. La solicitud pendiente ocupa uno de los cupos del producto y recibe una unidad cuando se registra la entrega. También puedes volver a abrirlo en **Mis reservas → Ver QR**. El QR contiene el identificador de la reserva y el de su titular. Si tienes una captura del formato anterior, abre **Ver QR** para obtener el código actualizado. En **Entregas** o **Devoluciones**, el personal puede escanear el QR o escribir el nombre del solicitante, seleccionar el equipo y horario correctos y confirmar. Supabase valida la coincidencia y el permiso del personal. En devoluciones también se puede registrar la etiqueta física del equipo.
+
+En **Disponibilidad** solo aparecen los productos cuyo permiso de reserva incluye el rol de la cuenta. El personal sigue viendo el catálogo completo en **Gestión**.
+
+Las extensiones se limitan al tramo libre antes de la siguiente reserva y al máximo del tipo de producto. Si una unidad sigue prestada al comenzar otra reserva, el personal debe registrar la devolución pendiente antes de confirmar la siguiente entrega. La reserva posterior conserva su horario.

@@ -1,16 +1,28 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react'
-const mocks = vi.hoisted(() => ({ getSession: vi.fn(), onAuthStateChange: vi.fn(), signOut: vi.fn(), signInWithPassword: vi.fn(), signUp: vi.fn(), unsubscribe: vi.fn(), from: vi.fn(), callback: null }))
+const mocks = vi.hoisted(() => ({ getSession: vi.fn(), onAuthStateChange: vi.fn(), signOut: vi.fn(), signInWithPassword: vi.fn(), signUp: vi.fn(), updateUser: vi.fn(), resetPasswordForEmail: vi.fn(), unsubscribe: vi.fn(), from: vi.fn(), callback: null }))
 vi.mock('./lib/supabase', () => ({ isConfigured: true, supabase: { auth: mocks, from: mocks.from } }))
 vi.mock('./modules/Reservas', () => ({ default: ({ session }) => <p>Reservas de {session.user.id}</p> }))
 vi.mock('./modules/PrintingDemo', () => ({ default: () => <p>Demostración privada</p> }))
 import App from './App'
+let modulesAllowed
 const session = { user: { id: 'cuenta-1', email: 'prueba@example.edu.ec' } }
 beforeEach(() => {
-  mocks.from.mockImplementation(() => { const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { usuario_id: 'cuenta-1', nombre: 'Prueba', rol: 'ESTUDIANTE', autorizado: true }, error: null }) }; return chain })
+  modulesAllowed = ['reservas', 'objetos', 'demo']
+  mocks.from.mockImplementation(() => {
+    const chain = {
+      select: () => chain, eq: () => chain,
+      maybeSingle: async () => ({ data: { usuario_id: 'cuenta-1', nombre: 'Prueba', rol: 'ESTUDIANTE', autorizado: true }, error: null }),
+      order: async () => ({ data: modulesAllowed.map(id_modulo => ({ id_modulo })), error: null }),
+    }
+    return chain
+  })
   mocks.getSession.mockResolvedValue({ data: { session: null }, error: null })
   mocks.onAuthStateChange.mockImplementation(callback => { mocks.callback = callback; return { data: { subscription: { unsubscribe: mocks.unsubscribe } } } })
+  window.history.replaceState(null, '', '/')
   mocks.signOut.mockResolvedValue({ error: null })
+  mocks.updateUser.mockResolvedValue({ data: { user: session.user }, error: null })
+  mocks.resetPasswordForEmail.mockResolvedValue({ data: {}, error: null })
   mocks.signInWithPassword.mockResolvedValue({ data: { session }, error: null })
 })
 afterEach(cleanup)
@@ -33,6 +45,38 @@ describe('acceso independiente y navegación autenticada', () => {
     expect(screen.getByRole('heading', { name: /Un sistema/ })).toBeTruthy()
     expect(screen.queryByRole('form', { name: 'Inicio de sesión' })).toBeNull()
   })
+  it('solicita el correo de recuperación con la URL de la aplicación', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Olvidé mi contraseña' }))
+    fireEvent.change(screen.getByLabelText('Correo electrónico'), { target: { value: session.user.email } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar enlace' }))
+    await screen.findByText(/Si el correo está registrado/)
+    expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith(session.user.email, { redirectTo: window.location.origin + '/' })
+  })
+
+  it('pide guardar una nueva contraseña al recibir una sesión de recuperación', async () => {
+    window.history.replaceState(null, '', '/#type=recovery')
+    render(<App />)
+    act(() => mocks.callback('PASSWORD_RECOVERY', session))
+    expect(screen.queryByRole('navigation')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Nueva contraseña', { exact: true }), { target: { value: 'clave-nueva-123' } })
+    fireEvent.change(screen.getByLabelText('Confirma la nueva contraseña'), { target: { value: 'clave-nueva-123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar nueva contraseña' }))
+    await screen.findByText('Contraseña actualizada.')
+    expect(mocks.updateUser).toHaveBeenCalledWith({ password: 'clave-nueva-123' })
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
+    await screen.findByRole('navigation')
+    expect(window.location.hash).toBe('')
+  })
+
+  it('ofrece pedir otro enlace si el de recuperación caducó', async () => {
+    window.history.replaceState(null, '', '/#error_code=otp_expired')
+    render(<App />)
+    await screen.findByText(/enlace de recuperación es inválido o caducó/)
+    expect(screen.queryByLabelText('Nueva contraseña')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Enviar enlace' })).toBeTruthy()
+  })
+
   it('restaura una sesión existente antes de mostrar el inicio', async () => {
     mocks.getSession.mockResolvedValue({ data: { session }, error: null })
     render(<App />)
@@ -41,7 +85,7 @@ describe('acceso independiente y navegación autenticada', () => {
   })
   it('vuelve al login al salir y limpia el módulo seleccionado', async () => {
     render(<App />); await login()
-    fireEvent.click(screen.getByRole('button', { name: 'Reservas', exact: true }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Reservas', exact: true }))
     await screen.findByText('Reservas de cuenta-1')
     fireEvent.click(screen.getByRole('button', { name: 'Salir' }))
     await screen.findByRole('heading', { name: 'Bienvenido a SIGELAB' })
@@ -50,6 +94,28 @@ describe('acceso independiente y navegación autenticada', () => {
     await login()
     expect(screen.getByRole('heading', { name: /Un sistema/ })).toBeTruthy()
   })
+  it('oculta los módulos sin permiso en el menú y en el inicio', async () => {
+    modulesAllowed = ['reservas']
+    render(<App />)
+    await login()
+    await screen.findByRole('button', { name: 'Reservas', exact: true })
+    expect(screen.queryByText('Objetos perdidos')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Impresión 3D' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Gestión del laboratorio' })).toBeNull()
+  })
+
+  it('sale del módulo activo cuando se retira el permiso', async () => {
+    render(<App />)
+    await login()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reservas', exact: true }))
+    await screen.findByText('Reservas de cuenta-1')
+    modulesAllowed = ['objetos']
+    fireEvent(window, new Event('focus'))
+    await screen.findByRole('heading', { name: /Un sistema/ })
+    expect(screen.queryByText('Reservas de cuenta-1')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reservas', exact: true })).toBeNull()
+  })
+
   it('bloquea el contenido cuando expira la sesión', async () => {
     mocks.getSession.mockResolvedValue({ data: { session }, error: null })
     render(<App />)
