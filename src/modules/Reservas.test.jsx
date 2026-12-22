@@ -10,12 +10,13 @@ const session = { user: { id: userId } }
 const equipment = { id: 'equipo-1', equipo_id: 'equipo-1', nombre: 'Proyector de prueba', codigo_inventario: 'LAB-001', tipo: 'PROYECTOR', habilitado: true, disponible: true }
 const product = { id: 'producto-1', nombre: equipment.nombre, tipo: equipment.tipo, habilitado: true,
   roles_permitidos: ['ESTUDIANTE', 'DOCENTE', 'ADMINISTRADOR'], unidades: [equipment] }
-const reservation = { id: 'reserva-1', usuario_id: userId, equipo_id: equipment.id, equipo_nombre: equipment.nombre, codigo_inventario: equipment.codigo_inventario, solicitante_nombre: 'Estudiante prueba', solicitante_rol: 'ESTUDIANTE', actividad: 'Exposición académica', inicio: '2030-01-10T14:00:00Z', fin: '2030-01-10T15:00:00Z', estado: 'ACTIVA', total: 1 }
+const reservation = { id: 'reserva-1', usuario_id: userId, equipo_id: equipment.id, equipo_nombre: equipment.nombre, codigo_inventario: equipment.codigo_inventario, solicitante_nombre: 'Estudiante prueba', solicitante_rol: 'ESTUDIANTE', actividad: 'Exposición académica', inicio: '2030-01-10T14:00:00Z', fin: '2030-01-10T15:00:00Z', estado: 'PENDIENTE', total: 1 }
 let profile
 let rows
 let available
 let rpcError
 let occupied
+let holdMinutes
 let types
 let catalog
 
@@ -27,6 +28,7 @@ beforeEach(() => {
   available = [{ ...equipment }]
   rpcError = null
   occupied = []
+  holdMinutes = 360
   types = []
   catalog = [product]
   mocks.from.mockImplementation(table => {
@@ -47,8 +49,13 @@ beforeEach(() => {
   })
   async function respond(name, params) {
     if (rpcError?.name === name) return { data: null, error: rpcError.error }
+    if (name === 'reservas_configuracion_bloqueo') return { data: holdMinutes, error: null }
     if (name === 'reservas_disponibilidad') return { data: available, error: null }
-    if (name === 'reservas_consultar') return { data: params.p_estado === 'PENDIENTE' ? rows.filter(row => row.estado === 'PENDIENTE') : rows, error: null }
+    if (name === 'reservas_consultar') {
+      const filtered = rows.filter(row => (!params.p_tipo || row.tipo === params.p_tipo)
+        && (params.p_estado !== 'PENDIENTE' || row.estado === 'PENDIENTE'))
+      return { data: filtered, error: null }
+    }
     if (name === 'reservas_solicitar_producto') {
       const pending = { ...reservation, equipo_id: null, codigo_inventario: null, producto_id: params.p_producto_id,
         inicio: params.p_inicio, fin: params.p_fin, actividad: params.p_actividad, estado: 'PENDIENTE' }
@@ -95,6 +102,30 @@ async function own() {
   await screen.findByText('reserva-1')
 }
 
+it('filtra Mis reservas por tipo e incluye reservas pendientes de asignar', async () => {
+  rows = [
+    { ...reservation, tipo: 'PROYECTOR' },
+    { ...reservation, id: 'proyector-pendiente', tipo: 'PROYECTOR', equipo_id: null, estado: 'PENDIENTE' },
+    { ...reservation, id: 'reserva-laptop', tipo: 'LAPTOP', equipo_nombre: 'Laptop de prueba' },
+  ]
+  await open()
+  await own()
+  expect(screen.queryByLabelText('Producto o código')).toBeNull()
+  expect(screen.getByText('reserva-laptop')).toBeTruthy()
+
+  fireEvent.change(screen.getByLabelText('Tipo de producto'), { target: { value: 'PROYECTOR' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Aplicar filtros' }))
+  await screen.findByText('proyector-pendiente')
+  expect(screen.queryByText('reserva-laptop')).toBeNull()
+  expect(mocks.rpc).toHaveBeenLastCalledWith('reservas_consultar', expect.objectContaining({
+    p_tipo: 'PROYECTOR', p_equipo_id: null, p_historial: false, p_pagina: 1,
+  }))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Limpiar filtros' }))
+  await screen.findByText('reserva-laptop')
+  expect(screen.getByLabelText('Tipo de producto').value).toBe('')
+})
+
 describe('autorización', () => {
   it('pide sesión antes de consultar datos', () => {
     render(<Reservas session={null} />)
@@ -128,6 +159,15 @@ describe('autorización', () => {
 })
 
 describe('HU-01 y HU-02', () => {
+  it('selecciona hoy según la hora de Ecuador al abrir la reserva', async () => {
+    vi.setSystemTime(new Date('2026-12-08T04:59:00Z'))
+    await open()
+    const date = screen.getByLabelText('Fecha')
+    expect(date.value).toBe('07/12/2026')
+    fireEvent.change(date, { target: { value: '08/12/2026' } })
+    expect(date.value).toBe('08/12/2026')
+  })
+
   it('consulta filtros y crea una reserva con actividad sin enviar propietario', async () => {
     await open()
     fillPeriod()
@@ -135,7 +175,8 @@ describe('HU-01 y HU-02', () => {
     fireEvent.change(screen.getByLabelText('Buscar por nombre o código'), { target: { value: 'LAB-001' } })
     fireEvent.click(screen.getByRole('button', { name: 'Consultar disponibilidad' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Reservar producto' }))
-    const dialog = within(screen.getByRole('dialog'))
+    const dialog = within(screen.getByRole('region', { name: 'Solicitar reserva' }))
+    expect(screen.queryByRole('button', { name: 'Consultar disponibilidad' })).toBeNull()
     fireEvent.change(dialog.getByLabelText('Actividad académica'), { target: { value: 'Exposición académica' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Enviar solicitud' }))
     const confirmation = within(await screen.findByRole('dialog', { name: 'Solicitud registrada' }))
@@ -187,7 +228,7 @@ describe('HU-03 y HU-04', () => {
     await open(); await own()
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
     expect(mocks.rpc.mock.calls.some(([name]) => name === 'reservas_cancelar')).toBe(false)
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Sí, cancelar reserva' }))
+    fireEvent.click(within(screen.getByRole('region', { name: 'Cancelar reserva' })).getByRole('button', { name: 'Sí, cancelar reserva' }))
     await screen.findByText('Reserva cancelada')
     expect(mocks.rpc).toHaveBeenCalledWith('reservas_cancelar', { p_reserva_id: 'reserva-1' })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Modificar' })).toBeNull())
@@ -196,23 +237,30 @@ describe('HU-03 y HU-04', () => {
   it('modifica el período conservando el identificador', async () => {
     await open(); await own()
     fireEvent.click(screen.getByRole('button', { name: 'Modificar' }))
-    const dialog = within(screen.getByRole('dialog'))
+    const dialog = within(screen.getByRole('region', { name: 'Modificar reserva' }))
     fillPeriod(dialog, { date: '2030-01-11', start: '11:00', end: '12:00' })
     fireEvent.click(dialog.getByRole('button', { name: 'Guardar cambios' }))
     await screen.findByText('Reserva modificada')
     expect(mocks.rpc).toHaveBeenCalledWith('reservas_modificar', { p_reserva_id: 'reserva-1', p_inicio: '2030-01-11T11:00:00-05:00', p_fin: '2030-01-11T12:00:00-05:00' })
   })
+  it('conserva la reserva entregada sin acciones de edición ni cancelación', async () => {
+    rows = [{ ...reservation, estado: 'ACTIVA' }]
+    await open(); await own()
+    expect(within(screen.getByRole('table')).getByText('Entregada')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Modificar' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).toBeNull()
+  })
   it('muestra conflictos sin anunciar éxito ni perder la reserva original', async () => {
     rpcError = { name: 'reservas_modificar', error: { code: '23P01' } }
     await open(); await own()
     fireEvent.click(screen.getByRole('button', { name: 'Modificar' }))
-    const dialog = within(screen.getByRole('dialog'))
+    const dialog = within(screen.getByRole('region', { name: 'Modificar reserva' }))
     fillPeriod(dialog, { date: '2030-01-11', start: '11:00', end: '12:00' })
     fireEvent.click(dialog.getByRole('button', { name: 'Guardar cambios' }))
     await screen.findByRole('alert')
     expect(screen.getByRole('alert').textContent).toContain('reserva original se conserva')
     expect(screen.queryByText('Reserva modificada')).toBeNull()
-    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Modificar reserva' })).toBeTruthy()
     expect(rows[0].inicio).toBe(reservation.inicio)
   })
 })
@@ -246,7 +294,7 @@ describe('horarios de hoy en el formulario', () => {
   it('rechaza modificar una reserva a una hora pasada de hoy', async () => {
     await open(); await own()
     fireEvent.click(screen.getByRole('button', { name: 'Modificar' }))
-    const dialog = within(screen.getByRole('dialog'))
+    const dialog = within(screen.getByRole('region', { name: 'Modificar reserva' }))
     fillPeriod(dialog)
     fireEvent.change(dialog.getByLabelText('Fecha'), { target: { value: ecuadorDate() } })
     fireEvent.submit(dialog.getByRole('button', { name: 'Guardar cambios' }).closest('form'))
@@ -265,7 +313,7 @@ describe('calendario por equipo y eliminación', () => {
       expect(screen.getByText(label).textContent).toBe(label)
     }
     fireEvent.click(screen.getByRole('button', { name: 'Reservar de 18:00 a 20:00' }))
-    const form = within(screen.getByRole('dialog', { name: 'Solicitar reserva' }))
+    const form = within(screen.getByRole('region', { name: 'Solicitar reserva' }))
     expect(form.getByLabelText('Hora inicial').value).toBe('18')
     expect(form.getByLabelText('Minutos de inicio').value).toBe('00')
     expect(form.getByLabelText('Hora final').value).toBe('20')
@@ -286,7 +334,7 @@ describe('calendario por equipo y eliminación', () => {
     const available = screen.getByRole('button', { name: 'Reservar de 10:30 a 11:00' })
     vi.setSystemTime(new Date('2026-12-07T15:31:00Z'))
     fireEvent.click(available)
-    const form = within(screen.getByRole('dialog', { name: 'Solicitar reserva' }))
+    const form = within(screen.getByRole('region', { name: 'Solicitar reserva' }))
     expect(form.getByLabelText('Hora inicial').value).toBe('10')
     expect(form.getByLabelText('Minutos de inicio').value).toBe('31')
     expect(form.getByLabelText('Minutos de inicio').querySelector('option[value="30"]')).toBeNull()
@@ -299,6 +347,43 @@ describe('calendario por equipo y eliminación', () => {
     })
   })
 
+  it('usa la duración del bloqueo configurada para mostrar los horarios disponibles', async () => {
+    holdMinutes = 180
+    occupied = [{ id: 'ocupada', inicio: '2026-12-07T20:00:00Z', fin: '2026-12-07T23:00:00Z' }]
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Calendario de Proyector de prueba' }))
+    expect(await screen.findByRole('button', { name: 'Reservar de 11:00 a 13:00' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Reservar de 13:00 a 15:00' })).toBeNull()
+  })
+
+  it('omite inicios anticipados sin seis horas libres y permite reservar ahora al liberarse el cupo', async () => {
+    occupied = [
+      { id: 'atrasada', inicio: '2026-12-07T13:00:00Z', fin: 'infinity' },
+    ]
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Calendario de Proyector de prueba' }))
+    expect(await screen.findByText('08:00 hasta la devolución')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Reservar ahora' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar diálogo' }))
+
+    occupied = [
+      { id: 'anticipada', inicio: '2026-12-07T20:00:00Z', fin: '2026-12-08T02:00:00Z' },
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'Calendario de Proyector de prueba' }))
+    const instant = await screen.findByRole('button', { name: 'Reservar ahora' })
+    expect(screen.queryByRole('button', { name: 'Reservar de 11:00 a 13:00' })).toBeNull()
+    fireEvent.click(instant)
+    const form = within(screen.getByRole('region', { name: 'Solicitar reserva' }))
+    expect(form.getByLabelText('Hora final').value).toBe('12')
+    vi.setSystemTime(new Date('2026-12-07T15:31:00Z'))
+    fireEvent.change(form.getByLabelText('Actividad académica'), { target: { value: 'Práctica inmediata' } })
+    fireEvent.click(form.getByRole('button', { name: 'Enviar solicitud' }))
+    await screen.findByText('Solicitud registrada')
+    expect(mocks.rpc).toHaveBeenCalledWith('reservas_solicitar_producto', {
+      p_producto_id: product.id, p_inicio: '2026-12-07T10:31:00-05:00', p_fin: '2026-12-07T12:30:00-05:00', p_actividad: 'Práctica inmediata',
+    })
+  })
+
   it('el administrador puede conservar o confirmar la eliminación y el calendario libera el turno', async () => {
     profile = { ...profile, rol: 'ADMINISTRADOR' }
     const row = { ...reservation, inicio: '2026-12-07T16:00:00Z', fin: '2026-12-07T17:00:00Z' }
@@ -307,7 +392,7 @@ describe('calendario por equipo y eliminación', () => {
     await open()
     fireEvent.click(screen.getByRole('tab', { name: 'Historial general' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Eliminar' }))
-    const confirmation = within(screen.getByRole('dialog', { name: 'Eliminar reserva' }))
+    const confirmation = within(screen.getByRole('region', { name: 'Eliminar reserva' }))
     fireEvent.click(confirmation.getByRole('button', { name: 'Volver' }))
     expect(mocks.rpc).not.toHaveBeenCalledWith('reservas_eliminar', expect.anything())
     fireEvent.click(screen.getByRole('button', { name: 'Eliminar' }))
@@ -322,10 +407,10 @@ describe('calendario por equipo y eliminación', () => {
 
 it('extiende la hora final manteniendo la hora inicial de la reserva', async () => {
   types = [{ codigo: 'PROYECTOR', nombre: 'Proyectores', reglas: [{ rol: 'ESTUDIANTE', minutos_base: 120, minutos_extra: 60 }] }]
-  rows = [{ ...reservation, tipo: 'PROYECTOR' }]
+  rows = [{ ...reservation, tipo: 'PROYECTOR', estado: 'ACTIVA' }]
   await open(); await own()
   fireEvent.click(await screen.findByRole('button', { name: 'Extender' }))
-  const dialog = within(screen.getByRole('dialog', { name: 'Extender reserva' }))
+  const dialog = within(screen.getByRole('region', { name: 'Extender reserva' }))
   fireEvent.change(await dialog.findByLabelText('Nueva hora final'), { target: { value: '11' } })
   fireEvent.change(dialog.getByLabelText('Minutos de extensión'), { target: { value: '00' } })
   fireEvent.click(dialog.getByRole('button', { name: 'Confirmar extensión' }))
@@ -382,11 +467,11 @@ it('muestra el QR de una reserva propia', async () => {
 
 it('impide extender cuando la reserva siguiente empieza al terminar la actual', async () => {
   types = [{ codigo: 'PROYECTOR', nombre: 'Proyectores', reglas: [{ rol: 'ESTUDIANTE', minutos_base: 120, minutos_extra: 60 }] }]
-  rows = [{ ...reservation, tipo: 'PROYECTOR' }]
+  rows = [{ ...reservation, tipo: 'PROYECTOR', estado: 'ACTIVA' }]
   occupied = [reservation, { id: 'siguiente', inicio: reservation.fin, fin: '2030-01-10T16:00:00Z' }]
   await open(); await own()
   fireEvent.click(await screen.findByRole('button', { name: 'Extender' }))
-  const dialog = within(screen.getByRole('dialog', { name: 'Extender reserva' }))
+  const dialog = within(screen.getByRole('region', { name: 'Extender reserva' }))
   expect(await dialog.findByText(/No hay margen para extender/)).toBeTruthy()
   expect(dialog.getByRole('button', { name: 'Confirmar extensión' }).disabled).toBe(true)
   expect(mocks.rpc).not.toHaveBeenCalledWith('reservas_extender', expect.anything())

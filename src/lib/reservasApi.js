@@ -87,6 +87,7 @@ export function createReservasApi(client) {
   }
   return {
     occupied,
+    advanceHold: () => result(client.rpc('reservas_configuracion_bloqueo')),
     types: () => result(client.from('reservas_tipos').select('codigo,nombre,reglas:reservas_reglas_tipo(rol,minutos_base,minutos_extra)').order('nombre')),
     extend: (id, end) => mutation(client.rpc('reservas_extender', { p_reserva_id: id, p_fin: end })),
     deliveries: async ({ date, search, ascending, page }) => {
@@ -133,6 +134,12 @@ export function createReservasApi(client) {
     })),
     modify: (id, period) => mutation(client.rpc('reservas_modificar', {
       p_reserva_id: id, p_inicio: period.p_inicio, p_fin: period.p_fin,
+    })),
+    dailyReservations: ({ date, page, pageSize }) => result(client.rpc('gestion_reservas_del_dia', {
+      p_fecha: date, p_pagina: page, p_tamano: pageSize,
+    })),
+    manageModify: (id, period, activity) => mutation(client.rpc('gestion_modificar_reserva', {
+      p_reserva_id: id, p_inicio: period.p_inicio, p_fin: period.p_fin, p_actividad: activity,
     })),
     remove: async id => {
       const deleted = await result(client.rpc('reservas_eliminar', { p_reserva_id: id }))

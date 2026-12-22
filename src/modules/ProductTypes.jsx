@@ -53,7 +53,7 @@ function TypeEditor({ type, save, onClose, onSaved }) {
     <fieldset className="gestion-roles" disabled={busy}><legend>Datos del tipo</legend>
       <label>Código del tipo<input required readOnly={!!type} maxLength={40} pattern="[A-Z][A-Z0-9_]*"
         value={code} onChange={event => setCode(event.target.value.toUpperCase())} placeholder="MICROSCOPIO" /></label>
-      <label>Nombre del tipo<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label>
+      <label>Nombre del tipo<input autoFocus required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label>
     </fieldset>
     <p className="hint">Las horas se aplican por reserva. Deja el límite inicial vacío para mantener un rol sin límite configurado.</p>
     {Object.entries(ROLE_LABELS).map(([role, label]) => {
@@ -79,8 +79,14 @@ export default function ProductTypes({ load, save, onSaved }) {
   const [revision, setRevision] = useState(0)
   const { request, page, search, applySearch, goToPage } = useCatalogPage(load, revision)
   const types = request.data?.rows || []
-  return <>
-    <section className="panel">
+  if (target) return <TypeEditor key={target.codigo || 'nuevo'} type={target.nuevo ? null : target} save={save}
+    onClose={() => setTarget(null)} onSaved={() => {
+      setTarget(null)
+      setSuccess(true)
+      setRevision(value => value + 1)
+      onSaved()
+    }} />
+  return <section className="panel">
       <div className="reservas-section-heading"><h3>Tipos de producto y límites</h3>
         <button type="button" onClick={() => { setSuccess(false); setTarget({ nuevo: true }) }} disabled={request.loading}>Nuevo tipo</button></div>
       <CatalogSearch activeSearch={search} label="Buscar tipo de producto" placeholder="Nombre o código del tipo" onSearch={value => { applySearch(value); setTarget(null) }} />
@@ -112,8 +118,5 @@ export default function ProductTypes({ load, save, onSaved }) {
             </article>)}
           </div>}
       {!request.loading && !request.error && <GestionPager page={page} total={request.data?.total} pageSize={CATALOG_PAGE_SIZE} label="tipos" onPage={value => { goToPage(value); setTarget(null) }} />}
-    </section>
-    {target && <TypeEditor key={target.codigo || 'nuevo'} type={target.nuevo ? null : target} save={save}
-      onClose={() => setTarget(null)} onSaved={() => { setTarget(null); setSuccess(true); setRevision(value => value + 1); onSaved() }} />}
-  </>
+  </section>
 }

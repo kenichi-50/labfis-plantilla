@@ -1,14 +1,16 @@
 import { useRef, useState } from 'react'
-import { Plus, RefreshCw, ShieldCheck, Package, Pencil, X, Truck, RotateCcw, Shield } from 'lucide-react'
+import { Plus, RefreshCw, ShieldCheck, Package, Pencil, X, Truck, RotateCcw, Shield, CalendarDays, UsersRound } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useRequest } from '../lib/useRequest'
 import { createReservasApi, ROLE_LABELS, equipmentTypes, reservationError } from '../lib/reservasApi'
 import { CATALOG_PAGE_SIZE, createGestionApi, canManageAccounts, canManageProducts, displayAccount, productPayload } from '../lib/gestionApi'
 import ProductTypes from './ProductTypes'
 import ModulePermissions from './ModulePermissions'
+import AdvanceHoldSettings from './AdvanceHoldSettings'
 import EquipmentLabelInput, { matchesEquipmentLabel } from '../components/EquipmentLabelInput'
 import ReservationDeliveries from './ReservationDeliveries'
 import ReservationReturns from './ReservationReturns'
+import DailyReservations from './DailyReservations'
 import { CatalogSearch, GestionPager, useCatalogPage } from './GestionQuery'
 import './gestion.css'
 const api = createGestionApi(supabase)
@@ -34,7 +36,7 @@ function AccountEditor({ account, onClose, onSaved }) {
   return <section className="panel gestion-editor"><div className="reservas-section-heading"><h3>Revisar cuenta</h3><button type="button" className="secondary small" disabled={busy} onClick={onClose} aria-label="Cerrar revisión"><X size={16} /></button></div>
     <p><strong>{displayAccount(account.correo)}</strong></p><p className="hint">Tipo solicitado: {ROLE_LABELS[account.tipo_solicitado] || 'Sin solicitud'}. Valida la identidad antes de asignar el rol.</p>
     {!account.correo_confirmado && <p className="notice">La cuenta debe confirmar su correo antes de ser autorizada.</p>}
-    <form aria-label="Revisión de cuenta" onSubmit={save}><label>Nombre validado<input required maxLength="200" value={name} disabled={busy} onChange={e => setName(e.target.value)} /></label>
+    <form aria-label="Revisión de cuenta" onSubmit={save}><label>Nombre validado<input autoFocus required maxLength="200" value={name} disabled={busy} onChange={e => setName(e.target.value)} /></label>
       <label>Rol asignado<select value={role} disabled={busy} onChange={e => setRole(e.target.value)}>{Object.entries(ROLE_LABELS).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
       <label className="gestion-check"><input type="checkbox" checked={authorized} disabled={busy || !account.correo_confirmado} onChange={e => setAuthorized(e.target.checked)} /> Autorizar acceso a Reservas</label>
       {error && <Failure error={error} />}<div className="reservas-inline-actions"><button type="submit" disabled={busy}>{busy ? 'Guardando…' : 'Guardar permisos'}</button><button type="button" className="secondary" disabled={busy} onClick={onClose}>Volver</button></div>
@@ -53,13 +55,12 @@ function Accounts({ onPermissionsChanged }) {
   const request = useRequest(() => api.accounts({ p_busqueda: query.search || null, p_estado: query.status, p_pagina: page, p_tamano: 20 }), [query, page, revision])
   const rows = request.data || []
   function saved() { setTarget(null); setSuccess('Permisos actualizados. La cuenta puede comprobar su autorización o recargar la página.'); setRevision(v => v + 1); onPermissionsChanged() }
-  return <>
-    <section className="panel"><div className="reservas-section-heading"><h3>Autorización de cuentas</h3><button className="secondary small" disabled={request.loading} onClick={() => setRevision(v => v + 1)}><RefreshCw size={14} /> Actualizar</button></div>
+  if (target) return <AccountEditor key={target.usuario_id} account={target} onClose={() => setTarget(null)} onSaved={saved} />
+  return <section className="panel"><div className="reservas-section-heading"><h3>Autorización de cuentas</h3><button className="secondary small" disabled={request.loading} onClick={() => setRevision(v => v + 1)}><RefreshCw size={14} /> Actualizar</button></div>
       <form onSubmit={event => { event.preventDefault(); setQuery({ search: search.trim(), status }); setPage(1); setTarget(null) }}><div className="gestion-filter-grid"><label>Buscar cuenta<input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Nombre o correo" /></label><label>Estado de autorización<select value={status} onChange={e => setStatus(e.target.value)}><option value="PENDIENTES">Pendientes</option><option value="AUTORIZADAS">Autorizadas</option><option value="TODAS">Todas las cuentas</option></select></label></div><div><button type="submit" disabled={request.loading}>Buscar cuentas</button></div></form>
       {success && <p className="message success" role="status">{success}</p>}
       {request.loading ? <p role="status">Cargando cuentas…</p> : request.error ? <Failure error={request.error} retry={() => setRevision(v => v + 1)} /> : <><div className="table-wrap"><table><caption className="reservas-sr-only">Cuentas registradas y autorización</caption><thead><tr><th>Cuenta</th><th>Tipo solicitado</th><th>Rol efectivo</th><th>Acceso</th><th>Acciones</th></tr></thead><tbody>{rows.length ? rows.map(account => <tr key={account.usuario_id}><td><strong>{account.nombre || account.nombre_solicitado || 'Sin nombre'}</strong><small className="gestion-secondary">{displayAccount(account.correo)}</small>{!account.correo_confirmado && <small className="gestion-secondary">Correo sin confirmar</small>}</td><td>{ROLE_LABELS[account.tipo_solicitado] || 'Sin solicitud'}</td><td>{ROLE_LABELS[account.rol] || 'Sin asignar'}</td><td>{account.autorizado ? 'Autorizado' : 'Pendiente'}</td><td><button className="secondary small" onClick={() => { setTarget(account); setSuccess('') }}>Revisar</button></td></tr>) : <tr><td className="empty" colSpan="5">No hay cuentas que coincidan con los filtros.</td></tr>}</tbody></table></div><GestionPager page={page} total={rows.length ? Number(rows[0]?.total || 0) : null} pageSize={20} label="cuentas" onPage={value => { setPage(value); setTarget(null) }} /></>}
-    </section>{target && <AccountEditor key={target.usuario_id} account={target} onClose={() => setTarget(null)} onSaved={saved} />}
-  </>
+  </section>
 }
 
 function ProductEditor({ product, types, onClose, onSaved }) {
@@ -101,7 +102,7 @@ function ProductEditor({ product, types, onClose, onSaved }) {
     finally { lock.current = false; setBusy(false) }
   }
   return <section className="panel gestion-editor"><div className="reservas-section-heading"><h3>{product ? 'Editar producto' : 'Registrar producto'}</h3><button type="button" className="secondary small" disabled={busy} onClick={onClose} aria-label="Cerrar producto"><X size={16} /></button></div>
-    <form aria-label="Datos del producto" onSubmit={save}><div className="gestion-filter-grid"><label>Nombre del producto<input required maxLength="200" disabled={busy} value={draft.name} onChange={e => change('name', e.target.value)} /></label><label>Tipo de producto<select disabled={busy} value={draft.type} onChange={e => change('type', e.target.value)}>{types.map(({ codigo, nombre }) => <option key={codigo} value={codigo}>{nombre}</option>)}</select></label></div>
+    <form aria-label="Datos del producto" onSubmit={save}><div className="gestion-filter-grid"><label>Nombre del producto<input autoFocus required maxLength="200" disabled={busy} value={draft.name} onChange={e => change('name', e.target.value)} /></label><label>Tipo de producto<select disabled={busy} value={draft.type} onChange={e => change('type', e.target.value)}>{types.map(({ codigo, nombre }) => <option key={codigo} value={codigo}>{nombre}</option>)}</select></label></div>
       <label>Cantidad de unidades<input type="number" min="1" max="500" step="1" required disabled={busy} value={draft.quantity} onChange={e => change('quantity', e.target.value)} /></label>
       <div className="gestion-inventory-reader">
         <button type="button" className="secondary small" aria-expanded={showLabelReader} disabled={busy}
@@ -126,29 +127,79 @@ function Products({ types }) {
   const [success, setSuccess] = useState('')
   const { request, page, search, applySearch, goToPage } = useCatalogPage(api.products, revision)
   const rows = request.data?.rows || []
-  return <><section className="panel"><div className="reservas-section-heading"><h3>Productos del laboratorio</h3><div className="reservas-inline-actions"><button type="button" className="secondary small" disabled={request.loading} onClick={() => setRevision(v => v + 1)}><RefreshCw size={14} />Actualizar</button><button type="button" onClick={() => { setTarget({ new: true }); setSuccess('') }}><Plus size={16} />Nuevo producto</button></div></div>
+  if (target) return <ProductEditor types={types} key={target.id || 'new'} product={target.new ? null : target}
+    onClose={() => setTarget(null)} onSaved={() => {
+      setTarget(null)
+      setSuccess('Producto guardado. Las unidades y condiciones se aplican a las nuevas consultas de disponibilidad.')
+      setRevision(v => v + 1)
+    }} />
+  return <section className="panel"><div className="reservas-section-heading"><h3>Productos del laboratorio</h3><div className="reservas-inline-actions"><button type="button" className="secondary small" disabled={request.loading} onClick={() => setRevision(v => v + 1)}><RefreshCw size={14} />Actualizar</button><button type="button" onClick={() => { setTarget({ new: true }); setSuccess('') }}><Plus size={16} />Nuevo producto</button></div></div>
     <CatalogSearch activeSearch={search} label="Buscar producto" placeholder="Nombre o código de inventario" onSearch={value => { applySearch(value); setTarget(null) }} />
     {success && <p className="message success" role="status">{success}</p>}
     {request.loading ? <p role="status">Cargando productos…</p> : request.error ? <Failure error={request.error} retry={() => setRevision(v => v + 1)} /> : <div className="table-wrap"><table><caption className="reservas-sr-only">Catálogo de productos</caption><thead><tr><th>Producto</th><th>Cantidad</th><th>Disponibilidad</th><th>Roles permitidos</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>{rows.length ? rows.map(product => <tr key={product.id}><td><strong>{product.nombre}</strong><small className="gestion-secondary">{types.find(({ codigo }) => codigo === product.tipo)?.nombre || product.tipo}</small></td><td>{product.unidades.filter(unit => unit.habilitado).length} unidades</td><td>{product.disponible_desde ? `${product.disponible_desde} — ${product.disponible_hasta}` : 'Sin límite de fechas'}</td><td>{product.roles_permitidos.map(role => ROLE_LABELS[role]).join(', ')}</td><td>{product.habilitado ? 'Habilitado' : 'No habilitado'}</td><td><button className="secondary small" onClick={() => { setTarget(product); setSuccess('') }}><Pencil size={14} />Editar producto</button></td></tr>) : <tr><td className="empty" colSpan="6">{search ? 'No hay productos que coincidan con la búsqueda.' : 'Todavía no hay productos registrados.'}</td></tr>}</tbody></table></div>}
     {!request.loading && !request.error && <GestionPager page={page} total={request.data?.total} pageSize={CATALOG_PAGE_SIZE} label="productos" onPage={value => { goToPage(value); setTarget(null) }} />}
-  </section>{target && <ProductEditor types={types} key={target.id || 'new'} product={target.new ? null : target} onClose={() => setTarget(null)} onSaved={() => { setTarget(null); setSuccess('Producto guardado. Las unidades y condiciones se aplican a las nuevas consultas de disponibilidad.'); setRevision(v => v + 1) }} />}</>
+  </section>
 }
 
-export default function Gestion({ session, onPermissionsChanged = () => {} }) {
-  const [tab, setTab] = useState('products')
+const managementSections = {
+  operations: {
+    title: 'Gestión del laboratorio', description: 'Consulta las reservas del día y registra los movimientos de equipos.',
+    icon: ShieldCheck,
+    tabs: [['daily', 'Reservas del día', CalendarDays], ['deliveries', 'Entregas', Truck], ['returns', 'Devoluciones', RotateCcw]],
+  },
+  inventory: {
+    title: 'Inventario', description: 'Administra los productos, sus unidades y los tipos de producto.',
+    icon: Package,
+    tabs: [['products', 'Productos', Package], ['types', 'Tipos de producto']],
+  },
+  users: {
+    title: 'Gestión de usuarios', description: 'Administra cuentas, roles, permisos y el bloqueo de reservas anticipadas.',
+    icon: UsersRound,
+    tabs: [['accounts', 'Cuentas y roles'], ['permissions', 'Permisos por módulo', Shield], ['advanceHold', 'Bloqueo anticipado']],
+  },
+}
+
+export default function Gestion({ session, section = 'operations', initialTab, onPermissionsChanged = () => {} }) {
+  const { title, description, icon: Icon, tabs } = managementSections[section]
+  const [tab, setTab] = useState(tabs.some(([id]) => id === initialTab) ? initialTab : tabs[0][0])
   const [revision, setRevision] = useState(0)
   const profile = useRequest(() => profiles.profile(session.user.id), [session.user.id, revision])
-  const allowed = profile.data?.autorizado && canManageProducts(profile.data?.rol)
+  const role = profile.data?.rol
+  const allowed = Boolean(profile.data?.autorizado && (section === 'users' ? canManageAccounts(role) : canManageProducts(role)))
   const [typeRevision, setTypeRevision] = useState(0)
-  const typeRequest = useRequest(() => profiles.types(), [typeRevision], !!allowed && tab === 'products')
-  const types = equipmentTypes(typeRequest.data)
-  return <div className="module-page reservas-module gestion-module"><div className="reservas-heading"><div><div className="eyebrow">SIGELAB · ADMINISTRACIÓN</div><h2>Gestión del laboratorio</h2><p className="muted">Gestiona el catálogo, el acceso y los movimientos de equipos.</p></div><span className="icon-box"><ShieldCheck size={23} /></span></div>
-    {profile.loading ? <p className="panel" role="status">Comprobando permisos…</p> : profile.error ? <Failure error={profile.error} retry={() => setRevision(v => v + 1)} /> : !allowed ? <p className="notice" role="alert">Tu cuenta no tiene autorización para gestionar el laboratorio.</p> : <>
-      <div className="tabs" aria-label="Secciones de gestión"><button className={tab === 'products' ? 'active' : ''} aria-pressed={tab === 'products'} onClick={() => setTab('products')}><Package size={15} /> Productos</button><button className={tab === 'types' ? 'active' : ''} aria-pressed={tab === 'types'} onClick={() => setTab('types')}>Tipos de producto</button><button className={tab === 'deliveries' ? 'active' : ''} aria-pressed={tab === 'deliveries'} onClick={() => setTab('deliveries')}><Truck size={15} /> Entregas</button><button className={tab === 'returns' ? 'active' : ''} aria-pressed={tab === 'returns'} onClick={() => setTab('returns')}><RotateCcw size={15} /> Devoluciones</button>{canManageAccounts(profile.data.rol) && <button className={tab === 'accounts' ? 'active' : ''} aria-pressed={tab === 'accounts'} onClick={() => setTab('accounts')}>Cuentas y roles</button>}{canManageAccounts(profile.data.rol) && <button type="button" className={tab === 'permissions' ? 'active' : ''} aria-pressed={tab === 'permissions'} onClick={() => setTab('permissions')}><Shield size={15} /> Permisos por módulo</button>}</div>
-      {tab === 'deliveries' ? <ReservationDeliveries api={profiles} />
-        : tab === 'returns' ? <ReservationReturns api={profiles} />
-          : tab === 'permissions' && canManageAccounts(profile.data.rol) ? <ModulePermissions api={api} onSaved={onPermissionsChanged} />
-            : tab === 'accounts' && canManageAccounts(profile.data.rol) ? <Accounts onPermissionsChanged={() => { setRevision(v => v + 1); onPermissionsChanged() }} /> : tab === 'types' ? <ProductTypes load={api.types} save={api.saveType} onSaved={() => setTypeRevision(v => v + 1)} /> : <Products types={types} />}
-    </>}
+  const typeRequest = useRequest(() => profiles.types(), [typeRevision], allowed && tab === 'products')
+
+  let content
+  if (allowed) {
+    switch (tab) {
+      case 'daily': content = <DailyReservations api={profiles} />; break
+      case 'deliveries': content = <ReservationDeliveries api={profiles} />; break
+      case 'returns': content = <ReservationReturns api={profiles} />; break
+      case 'accounts':
+        content = <Accounts onPermissionsChanged={() => { setRevision(v => v + 1); onPermissionsChanged() }} />
+        break
+      case 'permissions': content = <ModulePermissions api={api} onSaved={onPermissionsChanged} />; break
+      case 'advanceHold': content = <AdvanceHoldSettings api={api} />; break
+      case 'types':
+        content = <ProductTypes load={api.types} save={api.saveType} onSaved={() => setTypeRevision(v => v + 1)} />
+        break
+      default: content = <Products types={equipmentTypes(typeRequest.data)} />
+    }
+  }
+
+  return <div className="module-page reservas-module gestion-module">
+    <div className="reservas-heading">
+      <div><div className="eyebrow">SIGELAB · ADMINISTRACIÓN</div><h2>{title}</h2><p className="muted">{description}</p></div>
+      <span className="icon-box"><Icon size={23} /></span>
+    </div>
+    {profile.loading ? <p className="panel" role="status">Comprobando permisos…</p>
+      : profile.error ? <Failure error={profile.error} retry={() => setRevision(v => v + 1)} />
+      : !allowed ? <p className="notice" role="alert">Tu cuenta no tiene autorización para esta sección.</p> : <>
+        <div className="tabs" role="group" aria-label={title}>
+          {tabs.map(([id, label, TabIcon]) => <button key={id} type="button" className={tab === id ? 'active' : ''}
+            aria-pressed={tab === id} onClick={() => setTab(id)}>{TabIcon && <TabIcon size={15} />}{label}</button>)}
+        </div>
+        {content}
+      </>}
   </div>
 }

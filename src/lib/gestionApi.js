@@ -1,4 +1,5 @@
 import { buildPeriod, literalSearchPattern, ROLE_LABELS } from './reservasApi'
+import { addDays } from './reservationDates'
 export const canManageProducts = role => ['PERSONAL', 'ADMINISTRADOR'].includes(role)
 export const canManageAccounts = role => role === 'ADMINISTRADOR'
 export const displayAccount = email => email === 'admin@sigelab.invalid' ? 'admin' : email
@@ -42,6 +43,30 @@ export function createGestionApi(client) {
     saveModuleAccess: (role, modules, expected) => result(client.rpc('admin_guardar_modulos_rol', {
       p_rol: role, p_modulos: modules, p_modulos_esperados: expected,
     })),
+    advanceHoldsByRole: () => result(client.rpc('admin_bloqueos_reservas_por_rol')),
+    saveAdvanceHold: (role, minutes, previous) => result(client.rpc('admin_guardar_bloqueo_reservas', {
+      p_rol: role, p_minutos: minutes, p_anterior: previous,
+    })),
+    instantUsers: ({ search, page }) => result(client.rpc('gestion_buscar_usuarios_reserva_inmediata', {
+      p_busqueda: search, p_pagina: page,
+    })),
+    instantProducts: (userId, minutes) => result(client.rpc('gestion_productos_reserva_inmediata', {
+      p_usuario_id: userId, p_minutos: minutes,
+    })),
+    createInstant: (userId, productId, minutes, activity) => mutation(client.rpc('gestion_crear_reserva_inmediata', {
+      p_usuario_id: userId, p_producto_id: productId, p_minutos: minutes, p_actividad: activity,
+    })),
+    instantReservations: async (date, page) => {
+      const start = (page - 1) * CATALOG_PAGE_SIZE
+      const { data, count, error } = await client.from('reservas')
+        .select('id,solicitante_nombre,inicio,fin,estado,liberado_en,producto:reservas_productos(nombre)', { count: 'exact' })
+        .eq('bloqueo_anticipado', false).not('creada_por', 'is', null)
+        .gte('inicio', `${date}T00:00:00-05:00`).lt('inicio', `${addDays(date, 1)}T00:00:00-05:00`)
+        .order('inicio', { ascending: false }).order('id')
+        .range(start, start + CATALOG_PAGE_SIZE - 1)
+      if (error) throw error
+      return { rows: data || [], total: count ?? 0 }
+    },
     accounts: params => result(client.rpc('admin_listar_cuentas', params)),
     saveAccount: params => mutation(client.rpc('admin_guardar_cuenta', params)),
     products: ({ search, page }) => {

@@ -8,7 +8,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
-it('comprueba la etiqueta, registra el estado y permite aplicar y levantar una restricción', async () => {
+it('precarga la etiqueta de la entrega, registra el estado y permite aplicar y levantar una restricción', async () => {
   const pending = { reserva_id: 'r-1', solicitante: 'Estudiante de prueba', equipo: 'Laptop',
     codigo_inventario: 'LAB-001', fin_previsto: '2026-12-10T15:00:00Z', tardia: true, total: 1 }
   let returned
@@ -25,10 +25,10 @@ it('comprueba la etiqueta, registra el estado y permite aplicar y levantar una r
   render(<ReservationReturns api={api} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Registrar devolución' }))
   const form = within(screen.getByRole('form', { name: 'Registrar devolución' }))
+  expect(screen.queryByRole('table')).toBeNull()
   const input = form.getByLabelText('Código de la etiqueta')
-  fireEvent.change(input, { target: { value: 'LAB-002' } })
-  expect(form.getByRole('alert').textContent).toContain('no corresponde')
-  fireEvent.change(input, { target: { value: 'lab-001' } })
+  expect(input.readOnly).toBe(true)
+  expect(input.value).toBe('LAB-001')
   fireEvent.change(form.getByLabelText('Estado del equipo'), { target: { value: 'MAL_ESTADO' } })
   expect(form.getByRole('button', { name: 'Confirmar devolución' }).disabled).toBe(true)
   fireEvent.change(form.getByLabelText('Describe los daños'), { target: { value: 'Pantalla agrietada' } })
@@ -37,7 +37,7 @@ it('comprueba la etiqueta, registra el estado y permite aplicar y levantar una r
   fireEvent.click(form.getByRole('button', { name: 'Confirmar devolución' }))
   expect(await screen.findByText('Devolución registrada.')).toBeTruthy()
   expect(await screen.findByText('Pantalla agrietada')).toBeTruthy()
-  expect(api.returnEquipment).toHaveBeenCalledWith({ reservationId: 'r-1', code: 'lab-001', condition: 'MAL_ESTADO', note: 'Pantalla agrietada' })
+  expect(api.returnEquipment).toHaveBeenCalledWith({ reservationId: 'r-1', code: 'LAB-001', condition: 'MAL_ESTADO', note: 'Pantalla agrietada' })
   expect(api.restrict).not.toHaveBeenCalled()
 
   fireEvent.click(screen.getByRole('button', { name: 'Restringir reservas' }))
@@ -84,7 +84,8 @@ it('recibe el equipo usando solo el QR de la reserva como identificación', asyn
   fireEvent.change(input, { target: { value: qr } })
   fireEvent.keyDown(input, { key: 'Enter' })
   fireEvent.click(await screen.findByRole('button', { name: /Seleccionar reserva de Ana Demo, Laptop/ }))
-  expect(screen.queryByLabelText('Código de la etiqueta')).toBeNull()
+  expect(screen.getByLabelText('Código de la etiqueta').readOnly).toBe(true)
+  expect(screen.getByLabelText('Código de la etiqueta').value).toBe('LAB-001')
   fireEvent.change(screen.getByLabelText('Estado del equipo'), { target: { value: 'BUENO' } })
   fireEvent.click(screen.getByRole('button', { name: 'Confirmar devolución' }))
   expect(await screen.findByText('Devolución registrada.')).toBeTruthy()

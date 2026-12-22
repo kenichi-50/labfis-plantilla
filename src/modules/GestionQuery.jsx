@@ -13,7 +13,7 @@ export function useCatalogPage(load, revision) {
 }
 
 export function CatalogSearch({ activeSearch, label, placeholder, onSearch }) {
-  const [value, setValue] = useState('')
+  const [value, setValue] = useState(activeSearch)
   return <form className="gestion-catalog-search" onSubmit={event => { event.preventDefault(); onSearch(value.trim()) }}>
     <label>{label}<input type="search" maxLength={200} value={value} placeholder={placeholder} onChange={event => setValue(event.target.value)} /></label>
     <button type="submit" className="secondary"><Search size={16} /> Buscar</button>

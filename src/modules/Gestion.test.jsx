@@ -29,6 +29,8 @@ beforeEach(() => {
       select: (columns, options) => { Object.assign(call, { columns, options }); return chain },
       eq: (column, value) => { if (column === 'id_rol') call.role = value; return chain },
       lt: () => chain,
+      gte: () => chain,
+      not: () => chain,
       gt: () => chain,
       filter: (...values) => { call.filters.push(values); return chain },
       or: value => { call.or = value; return chain },
@@ -44,7 +46,7 @@ beforeEach(() => {
   })
   mocks.rpc.mockImplementation(async (name, params) => {
     if (failure) return { data: null, error: failure }
-    if (name === 'reservas_listar_devoluciones_por_fecha') return { data: [], error: null }
+    if (['gestion_reservas_del_dia', 'reservas_listar_devoluciones_por_fecha'].includes(name)) return { data: [], error: null }
     if (name === 'admin_guardar_modulos_rol') {
       roleModules[params.p_rol] = params.p_modulos
       return { data: params.p_modulos, error: null }
@@ -60,9 +62,10 @@ beforeEach(() => {
   })
 })
 afterEach(cleanup)
-async function open() {
-  render(<Gestion session={session} />)
-  await screen.findByRole('button', { name: /Nuevo producto/ })
+async function open(section = 'inventory') {
+  render(<Gestion session={session} section={section} />)
+  const firstButton = { inventory: 'Nuevo producto', users: 'Cuentas y roles', operations: 'Reservas del día' }[section]
+  await screen.findByRole('button', { name: firstButton })
 }
 function fillProduct() {
   fireEvent.change(screen.getByLabelText('Nombre del producto'), { target: { value: 'Proyectores del laboratorio' } })
@@ -74,8 +77,7 @@ function fillProduct() {
 
 describe('gestión de cuentas y roles', () => {
   it('permite al administrador revisar solicitudes y guardar permisos efectivos', async () => {
-    await open()
-    fireEvent.click(screen.getByRole('button', { name: 'Cuentas y roles' }))
+    await open('users')
     fireEvent.click(await screen.findByRole('button', { name: 'Revisar' }))
     fireEvent.change(screen.getByLabelText('Nombre validado'), { target: { value: 'Docente validado' } })
     fireEvent.change(screen.getByLabelText('Rol asignado'), { target: { value: 'DOCENTE' } })
@@ -84,8 +86,7 @@ describe('gestión de cuentas y roles', () => {
     await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('admin_guardar_cuenta', { p_usuario_id: 'cuenta-2', p_nombre: 'Docente validado', p_rol: 'DOCENTE', p_autorizado: true }))
   })
   it('permite filtrar solicitudes y cambiar la asignación a personal', async () => {
-    await open()
-    fireEvent.click(screen.getByRole('button', { name: 'Cuentas y roles' }))
+    await open('users')
     await screen.findByRole('button', { name: 'Revisar' })
     fireEvent.change(screen.getByLabelText('Buscar cuenta'), { target: { value: 'docente' } })
     fireEvent.change(screen.getByLabelText('Estado de autorización'), { target: { value: 'TODAS' } })
@@ -141,6 +142,7 @@ describe('gestión de productos', () => {
     products = [{ id: 'p1', nombre: 'Cámaras', tipo: 'CAMARA', habilitado: true, disponible_desde: '2030-01-10', disponible_hasta: '2030-01-31', roles_permitidos: ['DOCENTE'], unidades: [{ id: 'e1', codigo_inventario: 'CAM-001', habilitado: true }, { id: 'e2', codigo_inventario: 'CAM-002', habilitado: false }] }]
     await open()
     fireEvent.click(await screen.findByRole('button', { name: /Editar producto/ }))
+    expect(screen.queryByRole('table', { name: 'Catálogo de productos' })).toBeNull()
     expect(screen.getByLabelText('Cantidad de unidades').value).toBe('1')
     expect(screen.getByLabelText('Códigos de inventario').value).toBe('CAM-001')
     expect(screen.getByLabelText('Docente').checked).toBe(true)
@@ -150,7 +152,7 @@ describe('gestión de productos', () => {
 
 it.each(['PERSONAL', 'ADMINISTRADOR'])('da acceso a Entregas y Devoluciones desde Gestión a %s', async effectiveRole => {
   role = effectiveRole
-  await open()
+  await open('operations')
   fireEvent.click(screen.getByRole('button', { name: 'Entregas' }))
   await screen.findByRole('heading', { name: 'Entrega de equipos' })
   expect(screen.queryByRole('heading', { name: 'Devolución de equipos' })).toBeNull()
@@ -160,7 +162,7 @@ it.each(['PERSONAL', 'ADMINISTRADOR'])('da acceso a Entregas y Devoluciones desd
 })
 
 it('agrega y quita módulos por rol desde la pestaña de permisos', async () => {
-  await open()
+  await open('users')
   fireEvent.click(screen.getByRole('button', { name: 'Permisos por módulo' }))
   const reserve = await screen.findByRole('checkbox', { name: 'Reservas' })
   const inventory = screen.getByRole('checkbox', { name: 'Inventario QR' })

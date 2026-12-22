@@ -1,0 +1,120 @@
+.equipment-label-field {
+  display: grid;
+  gap: 7px;
+}
+
+.equipment-code-combobox {
+  --equipment-row-height: 46px;
+  position: relative;
+  min-width: 0;
+}
+
+.equipment-code-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--equipment-row-height);
+  align-items: stretch;
+  min-height: var(--equipment-row-height);
+  border: 1px solid #c1d0e3;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.equipment-code-bar:focus-within,
+.equipment-code-bar[data-expanded="true"] {
+  border-color: #1762e8;
+  outline: 2px solid #c4dafe;
+}
+
+.equipment-code-bar input,
+.equipment-code-bar input:focus {
+  min-width: 0;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  outline: 0;
+}
+
+.equipment-code-bar .equipment-label-picker {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  margin: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: #edf4fe;
+  color: #2056a3;
+}
+
+.equipment-code-bar .equipment-label-picker:hover:not(:disabled),
+.equipment-code-bar[data-expanded="true"] .equipment-label-picker {
+  background: #deebff;
+  color: #18488d;
+}
+
+.equipment-label-picker svg {
+  transition: transform 150ms ease;
+}
+
+.equipment-label-picker[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.equipment-code-options {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(100% + 6px);
+  inset-inline: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: min(230px, 38vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border: 1px solid #c1d0e3;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 8px 20px #20324b26;
+}
+
+.equipment-code-options [role="option"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--equipment-row-height);
+  padding: 10px 12px;
+  color: #233b55;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  font-size: inherit;
+  line-height: 1.4;
+}
+
+.equipment-code-options [role="option"] + [role="option"] {
+  border-block-start: 1px solid #e9eef6;
+}
+
+.equipment-code-options [role="option"]:hover:not([aria-disabled="true"]),
+.equipment-code-options [aria-selected="true"] {
+  background: #edf4fe;
+  color: #18488d;
+}
+
+.equipment-code-options [aria-disabled="true"] {
+  color: #526881;
+  cursor: default;
+}
+
+.equipment-code-options svg {
+  flex-shrink: 0;
+  color: #2056a3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .equipment-label-picker svg {
+    transition: none;
+  }
+}
