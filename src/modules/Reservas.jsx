@@ -9,7 +9,7 @@ import DatePicker from '../components/DatePicker'
 import TimePicker from '../components/TimePicker'
 import { assertBookableStart, ecuadorDate, ecuadorDateTime, minuteAfter } from '../lib/reservationDates'
 import { reservationQr } from '../components/ReservationLookup'
-import ReservationActionPanel from '../components/ReservationActionPanel'
+import ReservationActionPanel, { ReservationSummary } from '../components/ReservationActionPanel'
 import './reservas.css'
 
 const api = createReservasApi(supabase)
@@ -193,11 +193,18 @@ export function ReservationAction({ selection, onClose, onSaved, onConflict, api
       if (failure.code === '23P01') onConflict()
     } finally { submitting.current = false; setBusy(false) }
   }
-  return <ReservationActionPanel title={title}><form onSubmit={submit} className="reservas-dialog-form">
-    <div className="reservas-summary"><strong>{product?.nombre || row.equipo_nombre}</strong>{row?.codigo_inventario && <span>{row.codigo_inventario}</span>}
-      <span><Clock3 size={14} /> {instant ? `Inicio inmediato · ${clock.time} (hora de Ecuador)` : formatPeriod(period?.p_inicio || row.inicio, period?.p_fin || row.fin)}</span>
-      {row && <code>{row.id}</code>}
-    </div>
+  const fieldsTitle = { create: 'Datos de la solicitud', modify: 'Datos de la reserva',
+    extend: 'Nuevo horario', cancel: 'Confirmación', delete: 'Confirmación' }[mode]
+  return <ReservationActionPanel title={title} onSubmit={submit} onBack={onClose} busy={busy}
+    confirmLabel={busy ? 'Procesando…' : confirmLabel} confirmDisabled={!extensionReady}
+    fieldsTitle={fieldsTitle}
+    summary={<ReservationSummary title={product?.nombre || row.equipo_nombre} details={[
+      row?.solicitante_nombre && { label: 'Solicitante', value: row.solicitante_nombre, icon: UserRound },
+      { label: 'Horario de Ecuador', icon: Clock3,
+        value: instant ? `Inicio inmediato · ${clock.time}` : formatPeriod(period?.p_inicio || row.inicio, period?.p_fin || row.fin) },
+      row?.codigo_inventario && { label: 'Código de inventario', value: <code>{row.codigo_inventario}</code> },
+      row && { label: 'ID de reserva', value: <code>{row.id}</code> },
+    ]} />}>
     {instant && <TimePicker label="Hora final" minuteLabel="Minutos de fin" value={draft.end}
       disabled={busy} min={minuteAfter(clock.time)} max={limitEnd(clock.time, instant.latestEnd, rule)}
       onChange={end => setDraft({ ...draft, end })} />}
@@ -220,8 +227,7 @@ export function ReservationAction({ selection, onClose, onSaved, onConflict, api
     {mode === 'delete' && <p>¿Confirmas que quieres eliminar esta reserva? Se retirará del historial.{row.estado !== 'CANCELADA' && ' Se liberará el cupo de la reserva.'}</p>}
     {mode === 'cancel' && <p>¿Confirmas que quieres cancelar esta reserva? Se liberará el cupo y el registro se conservará en el historial.</p>}
     {error && <ErrorNotice error={error} />}
-    <div className="reservas-dialog-actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>Volver</button><button type="submit" disabled={busy || !extensionReady}>{busy ? 'Procesando…' : confirmLabel}</button></div>
-  </form></ReservationActionPanel>
+  </ReservationActionPanel>
 }
 
 function occupiedOnDate(reservations, date) {

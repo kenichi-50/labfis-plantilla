@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react'
+import { Shield } from 'lucide-react'
+import { ReservationActionButtons, ReservationActionLayout, ReservationSummary } from '../components/ReservationActionPanel'
 import { ROLE_LABELS, reservationError } from '../lib/reservasApi'
 import { useRequest } from '../lib/useRequest'
 
@@ -45,7 +47,7 @@ function RoleModulesEditor({ api, role, onSaved, onBusyChange }) {
     {request.loading ? <p role="status">Cargando permisos…</p>
       : request.error ? <div className="message error" role="alert">
         <p>{reservationError(request.error)}</p><button type="button" className="secondary small" onClick={reload}>Reintentar</button>
-      </div> : <form aria-label="Permisos por módulo del rol" onSubmit={submit}>
+      </div> : <form className="reservas-dialog-form" aria-label="Permisos por módulo del rol" onSubmit={submit}>
         <fieldset className="gestion-module-permissions" disabled={saving} aria-label="Módulos habilitados">
           {request.data?.catalog.map(module => {
             const fixed = module.id === 'gestion' && role !== 'PERSONAL'
@@ -65,9 +67,8 @@ function RoleModulesEditor({ api, role, onSaved, onBusyChange }) {
           <p>{reservationError(error)}</p>
           {error.code === '40001' && <button type="button" className="secondary small" onClick={reload}>Recargar permisos</button>}
         </div>}
-        <div className="reservas-inline-actions">
-          <button type="submit" disabled={!dirty || saving}>{saving ? 'Guardando…' : 'Guardar permisos del rol'}</button>
-        </div>
+        <ReservationActionButtons busy={saving} confirmDisabled={!dirty}
+          confirmLabel={saving ? 'Guardando…' : 'Guardar permisos del rol'} />
       </form>}
   </>
 }
@@ -75,14 +76,18 @@ function RoleModulesEditor({ api, role, onSaved, onBusyChange }) {
 export default function ModulePermissions({ api, onSaved }) {
   const [role, setRole] = useState('ESTUDIANTE')
   const [saving, setSaving] = useState(false)
-  return <section className="panel">
+  return <section className="panel reservas-action-panel">
     <h3>Permisos por módulo</h3>
-    <p className="muted">Selecciona los módulos que podrán abrir las cuentas de cada rol.</p>
-    <label className="gestion-permission-role">Rol
-      <select value={role} disabled={saving} onChange={event => setRole(event.target.value)}>
-        {Object.entries(ROLE_LABELS).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
-      </select>
-    </label>
-    <RoleModulesEditor key={role} api={api} role={role} onSaved={onSaved} onBusyChange={setSaving} />
+    <ReservationActionLayout fieldsTitle="Módulos del rol" summary={
+      <ReservationSummary title="Acceso por rol" label="Configuración del rol" icon={Shield}>
+        <label className="reservation-summary-control">Rol
+          <select value={role} disabled={saving} onChange={event => setRole(event.target.value)}>
+            {Object.entries(ROLE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+      </ReservationSummary>
+    }>
+      <RoleModulesEditor key={role} api={api} role={role} onSaved={onSaved} onBusyChange={setSaving} />
+    </ReservationActionLayout>
   </section>
 }

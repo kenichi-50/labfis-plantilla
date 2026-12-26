@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
+import { CalendarClock, Check, UserRound } from 'lucide-react'
 import ReservationLookup, { reservationQr } from '../components/ReservationLookup'
 import EquipmentLabelInput, { matchesEquipmentLabel } from '../components/EquipmentLabelInput'
-import ReservationActionPanel from '../components/ReservationActionPanel'
+import ReservationActionPanel, { ReservationSummary } from '../components/ReservationActionPanel'
 import { useRequest } from '../lib/useRequest'
 import { ecuadorDate } from '../lib/reservationDates'
 import { MOVEMENTS_PAGE_SIZE, formatPeriod, periodFields, reservationError, ROLE_LABELS } from '../lib/reservasApi'
@@ -17,6 +18,8 @@ function DeliveryForm({ reservation, validation, api, onSaved, onClose }) {
   const request = useRequest(() => api.unitsFor(reservation.id), [api, reservation.id, revision])
   const units = request.data || []
   const unit = units.find(option => matchesEquipmentLabel(code, option.codigo_inventario))
+  const query = code.trim().toLowerCase()
+  const invalidCode = query && !unit && !units.some(option => option.codigo_inventario.toLowerCase().includes(query))
 
   async function submit(event) {
     event.preventDefault()
@@ -34,28 +37,30 @@ function DeliveryForm({ reservation, validation, api, onSaved, onClose }) {
     finally { pending.current = false; setBusy(false) }
   }
 
-  return <ReservationActionPanel title="Registrar entrega de equipo">
-    <form className="reservas-dialog-form" aria-label="Confirmación de entrega" onSubmit={submit}>
-      <div className="reservas-summary">
-        <strong>{reservation.productName}</strong>
-        <span>{reservation.solicitante_nombre}</span>
-        <span>{formatPeriod(reservation.inicio, reservation.fin)}</span>
-        <code>{reservation.id}</code>
-      </div>
-      {request.loading ? <p role="status">Buscando unidades disponibles…</p> : request.error ? <div className="message error" role="alert">
-        <p>{reservationError(request.error)}</p><button type="button" className="secondary small" onClick={() => setRevision(value => value + 1)}>Reintentar</button>
-      </div> : units.length ? <>
+  const unitCount = units.length === 1 ? '1 unidad disponible' : `${units.length} unidades disponibles`
+  return <ReservationActionPanel title="Registrar entrega de equipo" formLabel="Confirmación de entrega"
+    onSubmit={submit} onBack={onClose} busy={busy}
+    confirmLabel={busy ? 'Registrando…' : 'Confirmar entrega'} confirmDisabled={request.loading || !unit}
+    summary={<ReservationSummary title={reservation.productName} details={[
+      { label: 'Solicitante', value: reservation.solicitante_nombre, icon: UserRound },
+      { label: 'Horario de Ecuador', value: formatPeriod(reservation.inicio, reservation.fin), icon: CalendarClock },
+      { label: 'ID de reserva', value: <code>{reservation.id}</code> },
+    ]} />}
+    fieldsTitle="Unidad a entregar" fieldsLabel="Asignación de unidad"
+    fieldsNote={!request.loading && !request.error && units.length > 0 ? unitCount : null}>
+    {request.loading ? <p role="status">Buscando unidades disponibles…</p> : request.error ? <div className="message error" role="alert">
+      <p>{reservationError(request.error)}</p>
+      <button type="button" className="secondary small" onClick={() => setRevision(value => value + 1)}>Reintentar</button>
+    </div> : units.length ? <>
+      <div className="delivery-unit-field">
         <EquipmentLabelInput value={code} onChange={value => { setCode(value); setError(null) }}
           codes={units.map(option => option.codigo_inventario)} label="Código de inventario de la unidad" disabled={busy} autoFocus={false}
-          placeholder="Selecciona o escribe un código" hint="Selecciona un código disponible o escanea la etiqueta de la unidad." />
-        {code.trim() && !unit && <p className="message error" role="alert">El código no corresponde a una unidad disponible de este producto.</p>}
-      </> : <p role="status">No hay unidades de este producto disponibles para entregar.</p>}
-      {error && <p className="message error" role="alert">{reservationError(error)}</p>}
-      <div className="reservas-dialog-actions">
-        <button type="button" className="secondary" disabled={busy} onClick={onClose}>Volver</button>
-        <button type="submit" disabled={busy || request.loading || !unit}>{busy ? 'Registrando…' : 'Confirmar entrega'}</button>
+          placeholder="Selecciona o escribe un código" hint="Escribe para filtrar o escanea la etiqueta de la unidad." />
       </div>
-    </form>
+      {invalidCode && <p className="message error" role="alert">El código no corresponde a una unidad disponible de este producto.</p>}
+      {unit && <p className="delivery-feedback" role="status"><Check size={16} aria-hidden="true" />Unidad lista para entregar</p>}
+    </> : <p role="status">No hay unidades de este producto disponibles para entregar.</p>}
+    {error && <p className="message error" role="alert">{reservationError(error)}</p>}
   </ReservationActionPanel>
 }
 

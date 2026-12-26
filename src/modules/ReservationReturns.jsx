@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react'
+import { CalendarClock, UserRound } from 'lucide-react'
+import ReservationActionPanel, { ReservationSummary } from '../components/ReservationActionPanel'
 import ReservationLookup from '../components/ReservationLookup'
 import { useRequest } from '../lib/useRequest'
 import { ecuadorDate } from '../lib/reservationDates'
@@ -42,11 +44,17 @@ function ReturnAction({ action, row, validation, api, onClose, onSaved }) {
     finally { pending.current = false; setBusy(false) }
   }
 
-  return <form className="panel" aria-label={title} onSubmit={submit}>
-    <h3>{title}</h3>
-    <p>{row.solicitante} · {row.equipo}{!isReturn && <> · {row.codigo_inventario}</>}</p>
+  const confirmLabel = isReturn ? 'Confirmar devolución' : isRestriction ? 'Aplicar restricción' : 'Confirmar levantamiento'
+  return <ReservationActionPanel title={title} onSubmit={submit} onBack={onClose} busy={busy}
+    confirmLabel={busy ? 'Procesando…' : confirmLabel} confirmDisabled={!canSubmit}
+    fieldsTitle={isReturn ? 'Condición del equipo' : isRestriction ? 'Plazo de la restricción' : 'Confirmación'}
+    summary={<ReservationSummary title={row.equipo} details={[
+      { label: 'Solicitante', value: row.solicitante, icon: UserRound },
+      row.fin_previsto && { label: 'Fin previsto · hora de Ecuador', value: dateTime(row.fin_previsto), icon: CalendarClock },
+      row.reserva_id && { label: 'ID de reserva', value: <code>{row.reserva_id}</code> },
+      !isReturn && row.codigo_inventario && { label: 'Código de inventario', value: <code>{row.codigo_inventario}</code> },
+    ]} />}>
     {isReturn ? <>
-      <p className="hint">Fin previsto: {dateTime(row.fin_previsto)}. La hora de devolución se registra al confirmar.</p>
       <label>Código de la etiqueta<input readOnly value={row.codigo_inventario || ''} /></label>
       {!row.codigo_inventario && <p className="message error" role="alert">No hay un código de etiqueta registrado en la entrega.</p>}
       <label>Estado del equipo<select value={condition} required disabled={busy} onChange={event => setCondition(event.target.value)}>
@@ -61,11 +69,7 @@ function ReturnAction({ action, row, validation, api, onClose, onSaved }) {
       <p className="hint">Hasta ese día inclusive, la cuenta no podrá crear, mover ni extender reservas.</p>
     </> : <p>Confirma que quieres levantar esta restricción de reservas.</p>}
     {error && <p className="message error" role="alert">{reservationError(error)}</p>}
-    <div className="reservas-inline-actions">
-      <button type="submit" disabled={busy || !canSubmit}>{isReturn ? 'Confirmar devolución' : isRestriction ? 'Aplicar restricción' : 'Confirmar levantamiento'}</button>
-      <button type="button" className="secondary" onClick={onClose} disabled={busy}>Volver</button>
-    </div>
-  </form>
+  </ReservationActionPanel>
 }
 
 export default function ReservationReturns({ api }) {

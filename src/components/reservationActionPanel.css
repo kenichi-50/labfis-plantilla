@@ -1,0 +1,240 @@
+.reservas-action-panel {
+  container: reservation-action / inline-size;
+  --reservation-action-border: #dce6f3;
+  --reservation-action-heading: #172c47;
+  --reservation-action-muted: #526881;
+  padding: clamp(16px, 3vw, 32px);
+}
+
+.reservas-module .reservas-action-panel > h3,
+.reservas-module .reservas-action-panel > .reservas-section-heading h3 {
+  margin: 0 0 24px;
+  color: var(--reservation-action-heading);
+  font-size: clamp(1.35rem, 2.4vw, 1.7rem);
+  font-weight: 750;
+  line-height: 1.2;
+}
+
+.reservas-action-panel > h3:focus-visible {
+  outline: 2px solid #8bb7f5;
+  outline-offset: 5px;
+  border-radius: 4px;
+}
+
+.reservation-action-layout {
+  display: grid;
+  grid-template-columns: minmax(230px, 0.82fr) minmax(0, 1.18fr);
+  align-items: start;
+  gap: clamp(16px, 2.4vw, 28px);
+}
+
+.reservation-summary-card,
+.reservation-action-fields {
+  min-width: 0;
+  padding: clamp(16px, 2.5vw, 24px);
+  border: 1px solid var(--reservation-action-border);
+  border-radius: 14px;
+}
+
+.reservation-summary-card {
+  background: #f4f8fe;
+}
+
+.reservation-summary-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.reservation-summary-icon {
+  display: grid;
+  flex: 0 0 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 12px;
+  background: #e1ecfc;
+  color: #2056a3;
+}
+
+.reservation-summary-title h4,
+.reservation-action-fields h4 {
+  margin: 0;
+  color: var(--reservation-action-heading);
+  font-size: 1.05rem;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.reservation-summary-meta {
+  display: grid;
+  gap: 14px;
+  margin: 18px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--reservation-action-border);
+}
+
+.reservation-summary-meta dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--reservation-action-muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.reservation-summary-meta dd {
+  margin: 4px 0 0;
+  color: var(--reservation-action-heading);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.reservation-summary-meta code {
+  font-size: 0.8rem;
+}
+
+.reservation-action-fields {
+  container: reservation-fields / inline-size;
+  display: grid;
+  gap: 16px;
+}
+
+.reservation-action-fields-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.reservation-action-fields-heading > span {
+  color: var(--reservation-action-muted);
+  font-size: 0.78rem;
+}
+
+.delivery-unit-field {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.delivery-unit-field > .equipment-label-field {
+  width: 100%;
+  min-width: 0;
+}
+
+.reservas-action-panel .delivery-unit-field > .hint {
+  color: var(--reservation-action-muted);
+  font-size: 0.8rem;
+}
+
+.delivery-unit-field > button,
+.reservas-action-panel .reservation-action-buttons > button {
+  min-height: 44px;
+}
+
+/* The global button rule also matches secondary buttons. */
+.reservas-action-panel :is(.delivery-unit-field, .reservation-action-buttons) > button.secondary {
+  border-color: #c1d0e3 !important;
+  background: #fff !important;
+  color: #244a77 !important;
+}
+
+.reservas-action-panel :is(.delivery-unit-field, .reservation-action-buttons) > button.secondary:hover:not(:disabled) {
+  background: #edf4fe !important;
+}
+
+.reservas-action-panel .delivery-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #e9f7ef;
+  color: #17643d;
+  font-size: 0.85rem;
+}
+
+.reservas-action-panel .delivery-feedback svg {
+  flex-shrink: 0;
+}
+
+.reservas-action-panel .reservation-action-fields .message {
+  margin: 0;
+}
+
+.reservas-action-panel .reservation-action-fields .message button {
+  margin-top: 10px;
+}
+
+.reservas-action-panel .reservation-action-buttons {
+  justify-content: space-between;
+}
+
+.reservas-action-panel .reservation-action-buttons > button {
+  justify-content: center;
+}
+
+@container reservation-action (max-width: 560px) {
+  .reservation-action-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reservas-action-panel .reservation-action-buttons > button {
+    flex: 1 1 auto;
+  }
+}
+
+.reservation-action-fields > .hint {
+  color: var(--reservation-action-muted);
+  font-size: 0.8rem;
+}
+
+.reservation-action-fields input[readonly] {
+  background: #f4f8fe;
+}
+
+.reservation-action-fields .reservas-period-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.reservation-action-fields .reservas-period-fields > .date-picker {
+  grid-column: 1 / -1;
+}
+
+.reservation-action-fields .date-picker-popover {
+  max-width: 100%;
+}
+
+.reservation-action-fields .date-picker-week button {
+  max-width: 100%;
+  padding-inline: 0 !important;
+}
+
+@container reservation-fields (max-width: 330px) {
+  .reservation-action-fields .reservas-period-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.reservation-summary-control {
+  margin-top: 16px;
+}
+
+.reservas-action-panel .reservation-action-buttons > button:only-child {
+  margin-inline-start: auto;
+}
+
+.reservation-action-fields :is(.gestion-roles, .gestion-module-permissions) {
+  min-width: 0;
+  margin-inline: 0;
+}
+
+@container reservation-fields (max-width: 330px) {
+  .reservas-action-panel .reservation-action-fields .gestion-filter-grid,
+  .reservation-action-fields .gestion-roles:not(.gestion-rule-editor) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

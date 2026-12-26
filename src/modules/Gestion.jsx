@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Plus, RefreshCw, ShieldCheck, Package, Pencil, X, Truck, RotateCcw, Shield, CalendarDays, UsersRound } from 'lucide-react'
+import { Plus, RefreshCw, ShieldCheck, Package, Pencil, Truck, RotateCcw, Shield, CalendarDays, UserRound, UsersRound } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useRequest } from '../lib/useRequest'
 import { createReservasApi, ROLE_LABELS, equipmentTypes, reservationError } from '../lib/reservasApi'
@@ -7,6 +7,7 @@ import { CATALOG_PAGE_SIZE, createGestionApi, canManageAccounts, canManageProduc
 import ProductTypes from './ProductTypes'
 import ModulePermissions from './ModulePermissions'
 import AdvanceHoldSettings from './AdvanceHoldSettings'
+import ReservationActionPanel, { ReservationSummary } from '../components/ReservationActionPanel'
 import EquipmentLabelInput, { matchesEquipmentLabel } from '../components/EquipmentLabelInput'
 import ReservationDeliveries from './ReservationDeliveries'
 import ReservationReturns from './ReservationReturns'
@@ -33,15 +34,27 @@ function AccountEditor({ account, onClose, onSaved }) {
     catch (failure) { setError(failure) }
     finally { lock.current = false; setBusy(false) }
   }
-  return <section className="panel gestion-editor"><div className="reservas-section-heading"><h3>Revisar cuenta</h3><button type="button" className="secondary small" disabled={busy} onClick={onClose} aria-label="Cerrar revisión"><X size={16} /></button></div>
-    <p><strong>{displayAccount(account.correo)}</strong></p><p className="hint">Tipo solicitado: {ROLE_LABELS[account.tipo_solicitado] || 'Sin solicitud'}. Valida la identidad antes de asignar el rol.</p>
+  return <ReservationActionPanel title="Revisar cuenta" formLabel="Revisión de cuenta"
+    onSubmit={save} onBack={onClose} busy={busy} confirmLabel={busy ? 'Guardando…' : 'Guardar permisos'}
+    fieldsTitle="Identidad y acceso"
+    summary={<ReservationSummary title={account.nombre || account.nombre_solicitado || 'Cuenta'} label="Detalle de la cuenta"
+      icon={UserRound} details={[
+        { label: 'Correo', value: displayAccount(account.correo) },
+        { label: 'Tipo solicitado', value: ROLE_LABELS[account.tipo_solicitado] || 'Sin solicitud' },
+        { label: 'Acceso actual', value: account.autorizado ? 'Autorizado' : 'Pendiente' },
+      ]} />}>
     {!account.correo_confirmado && <p className="notice">La cuenta debe confirmar su correo antes de ser autorizada.</p>}
-    <form aria-label="Revisión de cuenta" onSubmit={save}><label>Nombre validado<input autoFocus required maxLength="200" value={name} disabled={busy} onChange={e => setName(e.target.value)} /></label>
-      <label>Rol asignado<select value={role} disabled={busy} onChange={e => setRole(e.target.value)}>{Object.entries(ROLE_LABELS).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
-      <label className="gestion-check"><input type="checkbox" checked={authorized} disabled={busy || !account.correo_confirmado} onChange={e => setAuthorized(e.target.checked)} /> Autorizar acceso a Reservas</label>
-      {error && <Failure error={error} />}<div className="reservas-inline-actions"><button type="submit" disabled={busy}>{busy ? 'Guardando…' : 'Guardar permisos'}</button><button type="button" className="secondary" disabled={busy} onClick={onClose}>Volver</button></div>
-    </form>
-  </section>
+    <label>Nombre validado<input required maxLength="200" value={name} disabled={busy}
+      onChange={event => setName(event.target.value)} /></label>
+    <label>Rol asignado<select value={role} disabled={busy} onChange={event => setRole(event.target.value)}>
+      {Object.entries(ROLE_LABELS).map(([id, label]) => <option value={id} key={id}>{label}</option>)}
+    </select></label>
+    <label className="gestion-check">
+      <input type="checkbox" checked={authorized} disabled={busy || !account.correo_confirmado}
+        onChange={event => setAuthorized(event.target.checked)} /> Autorizar acceso a Reservas
+    </label>
+    {error && <Failure error={error} />}
+  </ReservationActionPanel>
 }
 
 function Accounts({ onPermissionsChanged }) {
@@ -101,24 +114,36 @@ function ProductEditor({ product, types, onClose, onSaved }) {
     } catch (failure) { setError(failure) }
     finally { lock.current = false; setBusy(false) }
   }
-  return <section className="panel gestion-editor"><div className="reservas-section-heading"><h3>{product ? 'Editar producto' : 'Registrar producto'}</h3><button type="button" className="secondary small" disabled={busy} onClick={onClose} aria-label="Cerrar producto"><X size={16} /></button></div>
-    <form aria-label="Datos del producto" onSubmit={save}><div className="gestion-filter-grid"><label>Nombre del producto<input autoFocus required maxLength="200" disabled={busy} value={draft.name} onChange={e => change('name', e.target.value)} /></label><label>Tipo de producto<select disabled={busy} value={draft.type} onChange={e => change('type', e.target.value)}>{types.map(({ codigo, nombre }) => <option key={codigo} value={codigo}>{nombre}</option>)}</select></label></div>
-      <label>Cantidad de unidades<input type="number" min="1" max="500" step="1" required disabled={busy} value={draft.quantity} onChange={e => change('quantity', e.target.value)} /></label>
-      <div className="gestion-inventory-reader">
-        <button type="button" className="secondary small" aria-expanded={showLabelReader} disabled={busy}
-          onClick={() => setShowLabelReader(value => !value)}>Escanear o agregar una etiqueta</button>
-        {showLabelReader && <><EquipmentLabelInput value={labelCode} onChange={value => { setLabelCode(value); setLabelNotice(null) }}
-          onEnter={addCode} onScan={addCode} autoFocus={false} disabled={busy} label="Código de inventario de la unidad" />
-        <button type="button" className="secondary small" disabled={busy || !labelCode.trim()} onClick={() => addCode(labelCode)}>Agregar código</button>
-        {labelNotice && <p className={labelNotice.error ? 'message error' : 'message success'} role={labelNotice.error ? 'alert' : 'status'}>{labelNotice.text}</p>}</>}
-      </div>
-      <label>Códigos de inventario<textarea rows="4" required disabled={busy} value={draft.codes} onChange={e => change('codes', e.target.value)} placeholder={'Un código por unidad, en cada línea\nLAB-001\nLAB-002'} /></label><p className="hint">La cantidad debe coincidir con los códigos. El personal asigna la unidad al registrar la entrega.</p>
-      <div className="gestion-filter-grid"><label>Disponible desde<input type="date" disabled={busy} value={draft.from} onChange={e => change('from', e.target.value)} /></label><label>Disponible hasta<input type="date" disabled={busy} value={draft.until} onChange={e => change('until', e.target.value)} /></label></div><p className="hint">Si defines un período, ambas fechas se incluyen en horario de Ecuador.</p>
-      <fieldset disabled={busy} className="gestion-roles"><legend>Roles que pueden reservar</legend>{Object.entries(ROLE_LABELS).map(([id, label]) => <label className="gestion-check" key={id}><input type="checkbox" checked={draft.roles.includes(id)} onChange={() => toggle(id)} />{label}</label>)}</fieldset>
-      <label className="gestion-check"><input type="checkbox" disabled={busy} checked={draft.enabled} onChange={e => change('enabled', e.target.checked)} />Producto habilitado para reservas</label>
-      {error && <Failure error={error} />}<div className="reservas-inline-actions"><button type="submit" disabled={busy}>{busy ? 'Guardando…' : 'Guardar producto'}</button><button type="button" className="secondary" disabled={busy} onClick={onClose}>Volver</button></div>
-    </form>
-  </section>
+  return <ReservationActionPanel title={product ? 'Editar producto' : 'Registrar producto'} formLabel="Datos del producto"
+    onSubmit={save} onBack={onClose} busy={busy} confirmLabel={busy ? 'Guardando…' : 'Guardar producto'}
+    fieldsTitle="Datos y disponibilidad"
+    summary={<ReservationSummary title={product?.nombre || 'Unidades de inventario'} label="Detalle del producto" details={product ? [
+      { label: 'Tipo actual', value: types.find(type => type.codigo === product.tipo)?.nombre || product.tipo },
+      { label: 'Unidades activas', value: activeUnits.length },
+      { label: 'Estado actual', value: product.habilitado ? 'Habilitado' : 'No habilitado' },
+    ] : [{ label: 'Etiquetas', value: 'Usa un código de inventario único por unidad.' }]} />}>
+    <div className="gestion-filter-grid">
+      <label>Nombre del producto<input required maxLength="200" disabled={busy} value={draft.name}
+        onChange={event => change('name', event.target.value)} /></label>
+      <label>Tipo de producto<select disabled={busy} value={draft.type} onChange={event => change('type', event.target.value)}>
+        {types.map(({ codigo, nombre }) => <option key={codigo} value={codigo}>{nombre}</option>)}
+      </select></label>
+    </div>
+    <label>Cantidad de unidades<input type="number" min="1" max="500" step="1" required disabled={busy} value={draft.quantity} onChange={e => change('quantity', e.target.value)} /></label>
+    <div className="gestion-inventory-reader">
+      <button type="button" className="secondary small" aria-expanded={showLabelReader} disabled={busy}
+        onClick={() => setShowLabelReader(value => !value)}>Escanear o agregar una etiqueta</button>
+      {showLabelReader && <><EquipmentLabelInput value={labelCode} onChange={value => { setLabelCode(value); setLabelNotice(null) }}
+        onEnter={addCode} onScan={addCode} autoFocus={false} disabled={busy} label="Código de inventario de la unidad" />
+      <button type="button" className="secondary small" disabled={busy || !labelCode.trim()} onClick={() => addCode(labelCode)}>Agregar código</button>
+      {labelNotice && <p className={labelNotice.error ? 'message error' : 'message success'} role={labelNotice.error ? 'alert' : 'status'}>{labelNotice.text}</p>}</>}
+    </div>
+    <label>Códigos de inventario<textarea rows="4" required disabled={busy} value={draft.codes} onChange={e => change('codes', e.target.value)} placeholder={'Un código por unidad, en cada línea\nLAB-001\nLAB-002'} /></label><p className="hint">La cantidad debe coincidir con los códigos. El personal asigna la unidad al registrar la entrega.</p>
+    <div className="gestion-filter-grid"><label>Disponible desde<input type="date" disabled={busy} value={draft.from} onChange={e => change('from', e.target.value)} /></label><label>Disponible hasta<input type="date" disabled={busy} value={draft.until} onChange={e => change('until', e.target.value)} /></label></div><p className="hint">Si defines un período, ambas fechas se incluyen en horario de Ecuador.</p>
+    <fieldset disabled={busy} className="gestion-roles"><legend>Roles que pueden reservar</legend>{Object.entries(ROLE_LABELS).map(([id, label]) => <label className="gestion-check" key={id}><input type="checkbox" checked={draft.roles.includes(id)} onChange={() => toggle(id)} />{label}</label>)}</fieldset>
+    <label className="gestion-check"><input type="checkbox" disabled={busy} checked={draft.enabled} onChange={e => change('enabled', e.target.checked)} />Producto habilitado para reservas</label>
+    {error && <Failure error={error} />}
+  </ReservationActionPanel>
 }
 
 function Products({ types }) {

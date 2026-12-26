@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react'
+import { Tags } from 'lucide-react'
+import ReservationActionPanel, { ReservationSummary } from '../components/ReservationActionPanel'
 import { ROLE_LABELS, reservationError } from '../lib/reservasApi'
 import { CATALOG_PAGE_SIZE } from '../lib/gestionApi'
 import { CatalogSearch, GestionPager, useCatalogPage } from './GestionQuery'
@@ -48,14 +50,18 @@ function TypeEditor({ type, save, onClose, onSaved }) {
     finally { pending.current = false; setBusy(false) }
   }
 
-  return <form className="panel gestion-editor" aria-label="Reglas del tipo de producto" onSubmit={submit}>
-    <h3>{type ? 'Editar tipo de producto' : 'Registrar tipo de producto'}</h3>
+  return <ReservationActionPanel title={type ? 'Editar tipo de producto' : 'Registrar tipo de producto'}
+    formLabel="Reglas del tipo de producto" onSubmit={submit} onBack={onClose} busy={busy}
+    confirmLabel={busy ? 'Guardando…' : 'Guardar tipo'} fieldsTitle="Datos y límites por rol"
+    summary={<ReservationSummary title={type?.nombre || 'Límites de préstamo'} label="Detalle del tipo" icon={Tags} details={[
+      type && { label: 'Código actual', value: <code>{type.codigo}</code> },
+      { label: 'Duración', value: 'Las horas se aplican por reserva. Deja el límite inicial vacío para mantener un rol sin límite configurado.' },
+    ]} />}>
     <fieldset className="gestion-roles" disabled={busy}><legend>Datos del tipo</legend>
       <label>Código del tipo<input required readOnly={!!type} maxLength={40} pattern="[A-Z][A-Z0-9_]*"
         value={code} onChange={event => setCode(event.target.value.toUpperCase())} placeholder="MICROSCOPIO" /></label>
-      <label>Nombre del tipo<input autoFocus required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label>
+      <label>Nombre del tipo<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label>
     </fieldset>
-    <p className="hint">Las horas se aplican por reserva. Deja el límite inicial vacío para mantener un rol sin límite configurado.</p>
     {Object.entries(ROLE_LABELS).map(([role, label]) => {
       const [base = '', extra = ''] = rules[role] || []
       return <fieldset className="gestion-roles gestion-rule-editor" key={role} disabled={busy}><legend>{label}</legend>
@@ -68,9 +74,7 @@ function TypeEditor({ type, save, onClose, onSaved }) {
       </fieldset>
     })}
     {error && <p className="message error" role="alert">{reservationError(error)}</p>}
-    <div className="reservas-inline-actions"><button type="submit" disabled={busy}>Guardar tipo</button>
-      <button type="button" className="secondary" onClick={onClose} disabled={busy}>Volver</button></div>
-  </form>
+  </ReservationActionPanel>
 }
 
 export default function ProductTypes({ load, save, onSaved }) {

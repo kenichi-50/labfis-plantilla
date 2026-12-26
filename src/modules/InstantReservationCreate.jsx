@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { UserRound } from 'lucide-react'
+import ReservationActionPanel, { ReservationSummary } from '../components/ReservationActionPanel'
 import { formatPeriod, reservationError, ROLE_LABELS } from '../lib/reservasApi'
 import { CATALOG_PAGE_SIZE } from '../lib/gestionApi'
 import { useRequest } from '../lib/useRequest'
@@ -39,7 +41,14 @@ function InstantForm({ api, user, onBack, onSaved }) {
     }
   }
 
-  return <form aria-label="Nueva reserva inmediata" onSubmit={submit}>
+  return <ReservationActionPanel title={`Reserva para ${user.nombre}`} formLabel="Nueva reserva inmediata"
+    onSubmit={submit} onBack={onBack} backLabel="Volver a usuarios" busy={busy}
+    confirmLabel={busy ? 'Procesando…' : 'Crear reserva inmediata'} confirmDisabled={request.loading || !eligible}
+    fieldsTitle="Datos de la reserva"
+    summary={<ReservationSummary title="Solicitante" icon={UserRound} details={[
+      { label: 'Código', value: <code>{user.codigo}</code> },
+      { label: 'Rol', value: ROLE_LABELS[user.rol] },
+    ]} />}>
     <div className="gestion-filter-grid">
       <label>Duración del préstamo en minutos<input type="number" required min="1" step="1" value={minutes} disabled={busy}
         onChange={event => { setMinutes(event.target.value); setProduct('') }} /></label>
@@ -55,35 +64,20 @@ function InstantForm({ api, user, onBack, onSaved }) {
     <ErrorMessage error={request.error || error} />
     <label>Actividad académica<textarea required rows="2" maxLength="500" value={activity} disabled={busy}
       onChange={event => setActivity(event.target.value)} /></label>
-    <div className="reservas-inline-actions">
-      <button type="button" className="secondary" disabled={busy} onClick={onBack}>Volver a usuarios</button>
-      <button type="submit" disabled={busy || request.loading || !eligible}>Crear reserva inmediata</button>
-    </div>
-  </form>
+  </ReservationActionPanel>
 }
 
 export default function InstantReservationCreate({ api, onDeliveries, onList }) {
   const [user, setUser] = useState(null)
   const [saved, setSaved] = useState(null)
   const [revision, setRevision] = useState(0)
-  const formHeading = useRef(null)
   const { request: users, page, search, applySearch, goToPage } = useCatalogPage(api.instantUsers, revision)
   const rows = users.data || []
-  const selectedId = user?.usuario_id
-
-  useEffect(() => {
-    if (selectedId) formHeading.current?.focus()
-  }, [selectedId])
-
-  if (user) return <section className="panel gestion-editor" aria-labelledby="gestion-recipient-form-title">
-    <div className="reservas-section-heading">
-      <h3 id="gestion-recipient-form-title" className="gestion-recipient-form-title" ref={formHeading} tabIndex={-1}>Reserva para {user.nombre}</h3>
-    </div>
-    <InstantForm key={user.usuario_id} api={api} user={user} onBack={() => setUser(null)} onSaved={reservation => {
+  if (user) return <InstantForm key={user.usuario_id} api={api} user={user}
+    onBack={() => setUser(null)} onSaved={reservation => {
       setSaved(reservation)
       setUser(current => current?.usuario_id === user.usuario_id ? null : current)
     }} />
-  </section>
 
   return <>
     <div className="gestion-recipient-layout">
